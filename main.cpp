@@ -617,20 +617,11 @@ std::string readBarcodeFromCamera(int deviceIndex  = 0,
 // NON-API FUNCTIONS (dito mo lagay custom functions mo pares)
 // ─────────────────────────────────────────────────────────────────────────────
 
-void tryCharCatch() {
-    std::cout << "Press any key to continue..." << std::endl;
-    while (true) {
-        char key = _getch();
-        std::cout << "You pressed: " << key << std::endl;
-    }
+char keyPressed() { // returns key press
+    return _getch();
 }
 
-// BANDALISMO NI PAREJAS
-
-// ─────────────────────────────────────────────────────────────────────────────
-// main
-// ─────────────────────────────────────────────────────────────────────────────
-int main() {
+std::string barcodeValueFromCamera() {
     std::cout << "Barcode reader started.\n"
               << "Point your camera at a 1D barcode (EAN-13, UPC-A, or Code-128)...\n\n";
 
@@ -639,12 +630,19 @@ int main() {
         std::string code = readBarcodeFromCamera(1);
         if (code.empty()) {
             std::cerr << "No barcode detected within timeout.\n";
-            return 1;
+            return "1";
         }
         std::cout << "Decoded barcode: " << code << "\n";
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";
-        return 2;
+        return "2";
     }
+    return "0";
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// main
+// ─────────────────────────────────────────────────────────────────────────────
+int main() {
     return 0;
 }
