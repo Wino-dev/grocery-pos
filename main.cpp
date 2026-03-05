@@ -41,6 +41,13 @@
 #include <chrono>
 #include <thread>
 
+#define STARTING_INDEX 0
+#define UP_ARROW_KEY_INT 72
+#define DOWN_ARROW_KEY_INT 80
+#define GO_UP 0
+#define GO_DOWN 1
+#define ENTER_KEY_PRESSED 13
+
 #pragma comment(lib, "strmiids.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
@@ -573,6 +580,7 @@ static std::string scanFrame(const GrayFrame& frame) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Public API
 // ─────────────────────────────────────────────────────────────────────────────
+
 /**
  * readBarcodeFromCamera()
  *
@@ -614,14 +622,104 @@ std::string readBarcodeFromCamera(int deviceIndex  = 0,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Menu Selection Functions
+// ─────────────────────────────────────────────────────────────────────────────
+
+const WORD MENU_COLOR_NORMAL     = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
+const WORD MENU_COLOR_HIGHLIGHT  = BACKGROUND_RED | BACKGROUND_GREEN | BACKGROUND_BLUE;
+
+int itemsToArrayMaxIndex(int items)
+{
+    return --items;
+}
+
+void goToConsoleCoordinates(short x, short y)
+{
+    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    COORD position = {x, y};
+    SetConsoleCursorPosition(handleSTDOutput, position);
+}
+
+int updateIndexChoice(int indexChoice,
+                      int action,
+                      int indexHighestLimit,
+                      int indexLowestLimit = STARTING_INDEX)
+{
+    if (action == GO_UP)
+    {
+        if (indexChoice == indexLowestLimit)
+        {
+            return indexChoice;
+        } else
+        {
+            return --indexChoice;
+        }
+    }
+    else if (action == GO_DOWN)
+    {
+        if (indexChoice == indexHighestLimit)
+        {
+            return indexChoice;
+        } else
+        {
+            return ++indexChoice;
+        }
+
+    }
+}
+
+void printOptions(std::vector<std::string> options, int indexChoice)
+{
+    for (int index = STARTING_INDEX; index < options.size(); index++)
+    {
+        if (index == indexChoice)
+        {
+            HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+            SetConsoleTextAttribute(handleSTDOutput, MENU_COLOR_HIGHLIGHT);
+            std::cout << options[index] << std::endl;
+            SetConsoleTextAttribute(handleSTDOutput, MENU_COLOR_NORMAL);
+            continue;
+        }
+        std::cout << options[index] << std::endl;
+
+    }
+}
+
+int selectOptions(std::vector<std::string> options) {
+    int indexChoice = STARTING_INDEX;
+    system("cls");
+    printOptions(options, indexChoice);
+    int keyInt;
+    do
+    {
+        keyInt = _getch();
+        if (keyInt == 0xE0 || keyInt == 0)
+        {
+            switch(_getch())
+            {
+                case UP_ARROW_KEY_INT:
+                    indexChoice = updateIndexChoice(indexChoice, GO_UP, itemsToArrayMaxIndex(options.size()));
+                    system("cls");
+                    printOptions(options, indexChoice);
+                    break;
+                case DOWN_ARROW_KEY_INT:
+                    indexChoice = updateIndexChoice(indexChoice, GO_DOWN, itemsToArrayMaxIndex(options.size()));
+                    system("cls");
+                    printOptions(options, indexChoice);
+                    break;
+             }
+        }
+    } while (keyInt != ENTER_KEY_PRESSED);
+
+    return indexChoice;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // NON-API FUNCTIONS (dito mo lagay custom functions mo pares)
 // ─────────────────────────────────────────────────────────────────────────────
 
-char keyPressed() { // returns key press
-    return _getch();
-}
-
-int barcodeValueFromCamera() {
+int barcodeValueFromCamera()
+{
     std::cout << "Barcode reader started.\n"
               << "Point your camera at a 1D barcode (EAN-13, UPC-A, or Code-128)...\n\n";
 
@@ -633,6 +731,7 @@ int barcodeValueFromCamera() {
             return 1;
         }
         std::cout << "Decoded barcode: " << barcodeValueString << "\n";
+
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";
         return 2;
@@ -640,10 +739,38 @@ int barcodeValueFromCamera() {
     return 0;
 }
 
+void ShowConsoleCursor(bool showFlag) {
+    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_CURSOR_INFO cursorInfo;
+
+    GetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
+    cursorInfo.bVisible = showFlag; // Set the cursor visibility (FALSE hides it)
+    SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// menus
+// ─────────────────────────────────────────────────────────────────────────────
+
+void loginMenu()
+{
+    ShowConsoleCursor(false);
+    std::vector<std::string> choices = {
+        "Email   ",
+        "Password",
+        "Login   "
+    };
+
+    int selectedIndex = selectOptions(choices);
+    std::cout << "Selected: " << choices[selectedIndex];
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
-int main() {
-    barcodeValueFromCamera();
+
+int main()
+{
+    loginMenu();
     return 0;
 }
