@@ -18,3 +18,22 @@
 	<chrono>
 	<thread>
 
+1772676104 source:c:\users\anne michelle\documents\project\grocery-pos\main.cpp
+	<windows.h>
+	<dshow.h>
+	<strmif.h>
+	<uuids.h>
+	<amvideo.h>
+	<initguid.h>
+	<conio.h>
+	<iostream>
+	<string>
+	<vector>
+	<array>
+	<algorithm>
+	<cstring>
+	<cmath>
+	<stdexcept>
+	<chrono>
+	<thread>
+
