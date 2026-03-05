@@ -32,6 +32,12 @@
 			<Add option="-Wall" />
 			<Add option="-fexceptions" />
 		</Compiler>
+		<Linker>
+			<Add library="ole32" />
+			<Add library="oleaut32" />
+			<Add library="strmiids" />
+			<Add library="uuid" />
+		</Linker>
 		<Unit filename="main.cpp" />
 		<Extensions />
 	</Project>

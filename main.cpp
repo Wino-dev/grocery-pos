@@ -621,28 +621,29 @@ char keyPressed() { // returns key press
     return _getch();
 }
 
-std::string barcodeValueFromCamera() {
+int barcodeValueFromCamera() {
     std::cout << "Barcode reader started.\n"
               << "Point your camera at a 1D barcode (EAN-13, UPC-A, or Code-128)...\n\n";
 
-    std::string pogi;
+    std::string barcodeValueString;
     try {
-        std::string code = readBarcodeFromCamera(1);
-        if (code.empty()) {
+        barcodeValueString = readBarcodeFromCamera(0);
+        if (barcodeValueString.empty()) {
             std::cerr << "No barcode detected within timeout.\n";
-            return "1";
+            return 1;
         }
-        std::cout << "Decoded barcode: " << code << "\n";
+        std::cout << "Decoded barcode: " << barcodeValueString << "\n";
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";
-        return "2";
+        return 2;
     }
-    return "0";
+    return 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
+    barcodeValueFromCamera();
     return 0;
 }
