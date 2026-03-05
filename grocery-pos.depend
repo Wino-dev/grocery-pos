@@ -1,0 +1,20 @@
+# depslib dependency file v1.0
+1772674080 source:c:\users\wino\documents\programming\c\grocery-pos\main.cpp
+	<windows.h>
+	<dshow.h>
+	<strmif.h>
+	<uuids.h>
+	<amvideo.h>
+	<initguid.h>
+	<conio.h>
+	<iostream>
+	<string>
+	<vector>
+	<array>
+	<algorithm>
+	<cstring>
+	<cmath>
+	<stdexcept>
+	<chrono>
+	<thread>
+
