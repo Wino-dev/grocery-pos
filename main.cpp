@@ -633,13 +633,6 @@ int itemsToArrayMaxIndex(int items)
     return --items;
 }
 
-void goToConsoleCoordinates(short x, short y)
-{
-    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    COORD position = {x, y};
-    SetConsoleCursorPosition(handleSTDOutput, position);
-}
-
 int updateIndexChoice(int indexChoice,
                       int action,
                       int indexHighestLimit,
@@ -685,10 +678,15 @@ void printOptions(std::vector<std::string> options, int indexChoice)
     }
 }
 
-int selectOptions(std::vector<std::string> options) {
+int selectOptions(std::vector<std::string> options,
+                  std::string headerText = "",
+                  std::string footerText = "")
+{
     int indexChoice = STARTING_INDEX;
     system("cls");
+    std::cout << headerText;
     printOptions(options, indexChoice);
+    std::cout << footerText;
     int keyInt;
     do
     {
@@ -700,18 +698,31 @@ int selectOptions(std::vector<std::string> options) {
                 case UP_ARROW_KEY_INT:
                     indexChoice = updateIndexChoice(indexChoice, GO_UP, itemsToArrayMaxIndex(options.size()));
                     system("cls");
+                    std::cout << headerText;
                     printOptions(options, indexChoice);
+                    std::cout << footerText;
                     break;
                 case DOWN_ARROW_KEY_INT:
                     indexChoice = updateIndexChoice(indexChoice, GO_DOWN, itemsToArrayMaxIndex(options.size()));
                     system("cls");
+                    std::cout << headerText;
                     printOptions(options, indexChoice);
+                    std::cout << footerText;
                     break;
              }
         }
     } while (keyInt != ENTER_KEY_PRESSED);
 
     return indexChoice;
+}
+
+void ShowConsoleCursor(bool showFlag) {
+    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_CURSOR_INFO cursorInfo;
+
+    GetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
+    cursorInfo.bVisible = showFlag;
+    SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -748,19 +759,15 @@ int barcodeValueFromCamera()
     return 0;
 }
 
-void ShowConsoleCursor(bool showFlag) {
-    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    CONSOLE_CURSOR_INFO cursorInfo;
-
-    GetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
-    cursorInfo.bVisible = showFlag; // Set the cursor visibility (FALSE hides it)
-    SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
-}
-
-Employee employeeloginInfo (Employee userInput) {
+Employee employeeloginInfo (Employee userInput)
+{
     std::vector<Employee> employeeList;
     employeeList.push_back({"Wino","pogi2024"});
     employeeList.push_back({"pajares","palmero"});
+
+    // for (int i = 0; i < employeeList.size(); i++) {
+    //     Employee employeeInitialized = employeeList[i];
+    // }
 
     for (const Employee employee : employeeList)
     {
@@ -784,13 +791,18 @@ Employee employeeloginInfo (Employee userInput) {
 void loginMenu()
 {
     ShowConsoleCursor(false);
+    std::string headerText =
+        "GROCERY POS\n\n";
+    std::string footerText =
+        "\nEnter - Select/Edit \nUp/Down - Navigation\n";
+
     std::vector<std::string> choices = {
-        "Email   ",
-        "Password",
-        "Login   "
+        "Username: ",
+        "Password: ",
+        "Login     "
     };
 
-    int selectedIndex = selectOptions(choices);
+    int selectedIndex = selectOptions(choices, headerText, footerText);
     std::cout << "Selected: " << choices[selectedIndex];
 }
 
@@ -798,21 +810,6 @@ void loginMenu()
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
-
-    Employee tryInput = {"Wino", "pogi2024"};
-    std::cout << "User: " << tryInput.username << std::endl;
-    std::cout << "Password: " << tryInput.password << std::endl;
-
-    if (employeeloginInfo(tryInput).username != ""
-        ||
-        employeeloginInfo(tryInput).password != ""
-        )
-    {
-        std::cout << "successful login" << std::endl;
-    } else
-    {
-        std::cout << "no matching user found";
-    }
+    loginMenu();
     return 0;
-
 }
