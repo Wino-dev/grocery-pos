@@ -639,11 +639,42 @@ int barcodeValueFromCamera() {
     }
     return 0;
 }
+//gawa ni pares
+std::string employeeloginInfo (std::string User, std::string Pass) {
+std::string userArray [1][2] = {
+    {"baula","pajares"} };
+std::string passArray [1][2] = {
+    {"pogi1","palmero"} };
 
+std::cout << "ENTER USERNAME: ";
+std::cin >> User;
+std::cout << "ENTER PASSWORD: ";
+std::cin >> Pass;
+   if (User == userArray[0][0] && Pass == passArray[0][0]) {
+    std::cout << "hello Boss_1, welcome back" << std::endl;
+    return "0";
+   }
+   else if (User == userArray[0][1] && Pass == passArray[0][1]) {
+    std::cout << "hello Boss_2, welcome back" << std::endl;
+    return "0";
+   }
+   else {
+    std::cout << "hello Guest!" << std::endl;
+    return "0";
+   }
+
+}
+//idk na
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
+
+    std::string usernameInput;
+    std::string userpassInput;
+    employeeloginInfo(usernameInput, userpassInput);
+
     barcodeValueFromCamera();
     return 0;
+
 }
