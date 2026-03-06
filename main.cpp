@@ -715,6 +715,15 @@ int selectOptions(std::vector<std::string> options) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Structs
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct Employee {
+    std::string username;
+    std::string password;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // NON-API FUNCTIONS (dito mo lagay custom functions mo pares)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -748,6 +757,26 @@ void ShowConsoleCursor(bool showFlag) {
     SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
 }
 
+Employee employeeloginInfo (Employee userInput) {
+    std::vector<Employee> employeeList;
+    employeeList.push_back({"Wino","pogi2024"});
+    employeeList.push_back({"pajares","palmero"});
+
+    for (const Employee employee : employeeList)
+    {
+        if (employee.username == userInput.username
+            &&
+            employee.password == userInput.password)
+        {
+            return employee;
+        }
+    }
+
+    Employee noMatchingEmployee;
+    return noMatchingEmployee;
+
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // menus
 // ─────────────────────────────────────────────────────────────────────────────
@@ -768,9 +797,22 @@ void loginMenu()
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
+int main() {
 
-int main()
-{
-    loginMenu();
+    Employee tryInput = {"Wino", "pogi2024"};
+    std::cout << "User: " << tryInput.username << std::endl;
+    std::cout << "Password: " << tryInput.password << std::endl;
+
+    if (employeeloginInfo(tryInput).username != ""
+        ||
+        employeeloginInfo(tryInput).password != ""
+        )
+    {
+        std::cout << "successful login" << std::endl;
+    } else
+    {
+        std::cout << "no matching user found";
+    }
     return 0;
+
 }
