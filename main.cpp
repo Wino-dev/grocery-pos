@@ -1329,6 +1329,59 @@ void loginMenu()
     int selectedIndex = selectOptions(choices);
     std::cout << "Selected: " << choices[selectedIndex];
 }
+//helera ni parejas
+
+#include <iostream>
+#include <vector>
+
+struct Items {
+    std::string itemName;
+    int itemQuantity;
+};
+
+void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quantityInput) {
+    for (Items& item : ReceiptList) {
+        if (item.itemName == nameInput) {
+            item.itemQuantity += quantityInput;
+            return;
+        }
+    }
+    Items itemsCheckout;
+    itemsCheckout.itemName     = nameInput;
+    itemsCheckout.itemQuantity = quantityInput;
+    ReceiptList.push_back(itemsCheckout);
+}
+
+void ReceiptPrintList(std::vector<Items>& ReceiptList) {
+    for (Items item : ReceiptList) {
+        std::cout << "\n---\n";
+        std::cout << item.itemQuantity << "\t";
+        std::cout << item.itemName     << std::endl;
+        std::cout << "---\n";
+    }
+}
+
+void checkingoutItems() {
+    std::vector<Items> receiptList;
+    std::string ITEMS;
+    int QTY;
+
+    do {
+        std::cout << "Enter item (or press Enter to stop): ";
+        std::getline(std::cin, ITEMS);
+
+        if (ITEMS == "") break;
+
+        std::cout << "Enter quantity: ";
+        std::cin  >> QTY;
+        std::cin.ignore();
+
+        itemInput(receiptList, ITEMS, QTY);
+
+    } while (ITEMS != "");
+
+    ReceiptPrintList(receiptList);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // main
@@ -1353,7 +1406,7 @@ int main() {
     return 0;
 
     */
-
+    checkingoutItems();
     printReceipt();
 
 }
