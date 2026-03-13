@@ -1337,9 +1337,10 @@ void loginMenu()
 struct Items {
     std::string itemName;
     int itemQuantity;
+    double itemPrice;
 };
 
-void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quantityInput) {
+void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quantityInput, double priceInput) {
     for (Items& item : ReceiptList) {
         if (item.itemName == nameInput) {
             item.itemQuantity += quantityInput;
@@ -1349,22 +1350,33 @@ void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quant
     Items itemsCheckout;
     itemsCheckout.itemName     = nameInput;
     itemsCheckout.itemQuantity = quantityInput;
+    itemsCheckout.itemPrice        = priceInput;
     ReceiptList.push_back(itemsCheckout);
 }
 
 void ReceiptPrintList(std::vector<Items>& ReceiptList) {
+    double total = 0;
+
     for (Items item : ReceiptList) {
+        double subtotal = item.itemPrice * item.itemQuantity;
+        total += subtotal;
+
         std::cout << "\n---\n";
         std::cout << item.itemQuantity << "\t";
-        std::cout << item.itemName     << std::endl;
+        std::cout << item.itemName     << "\t";
+        std::cout << "$" << item.itemPrice << "\t";
+        std::cout << "Subtotal: $" << subtotal << std::endl;
         std::cout << "---\n";
     }
+
+    std::cout << "\nTOTAL: $" << total << std::endl;
 }
 
 void checkingoutItems() {
     std::vector<Items> receiptList;
     std::string ITEMS;
     int QTY;
+    double PRICE;
 
     do {
         std::cout << "Enter item (or press Enter to stop): ";
@@ -1376,7 +1388,11 @@ void checkingoutItems() {
         std::cin  >> QTY;
         std::cin.ignore();
 
-        itemInput(receiptList, ITEMS, QTY);
+        std::cout << "Enter price: ";
+        std::cin  >> PRICE;
+        std::cin.ignore();
+
+        itemInput(receiptList, ITEMS, QTY, PRICE);
 
     } while (ITEMS != "");
 
