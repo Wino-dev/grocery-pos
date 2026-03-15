@@ -1,26 +1,17 @@
-/**
- * barcode_reader_api
- *
- * Pure C++ 1D Barcode Reader (EAN-13 / UPC-A / Code-128)
- * - Camera: Windows DirectShow (OS-level COM API, no third-party libs)
- *
- * Compile in Code::Blocks
- *
- * Go to Project → Build Options → Linker settings → Link libraries → Add the following:
- *
- * ole32
- * oleaut32
- * strmiids
- * uuid
- *
- * Usage:
- *   std::string code = readBarcodeFromCamera();
- *   std::cout << code << std::endl;
- */
-
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+
+#ifdef _WIN32
+  #define WIN32_LEAN_AND_MEAN
+  #include <windows.h>
+  #include <shellapi.h>
+  #include <shlobj.h>
+#else
+  #include <dirent.h>
+  #include <sys/stat.h>
+#endif
+
 #include <windows.h>
 #include <dshow.h>
 #include <strmif.h>
@@ -41,6 +32,12 @@
 #include <chrono>
 #include <thread>
 
+#include <iomanip>
+#include <fstream>
+#include <sstream>
+#include <ctime>
+#include <algorithm>
+
 #define STARTING_INDEX 0
 #define UP_ARROW_KEY_INT 72
 #define DOWN_ARROW_KEY_INT 80
@@ -51,6 +48,545 @@
 #pragma comment(lib, "strmiids.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
+
+// ============================================================
+//  receipt.cpp — Receipt printer with PDF + Microsoft Print to PDF
+//
+//  Strategy:
+//    1. Build receipt content as plain text lines
+//    2. Render a proper PDF file (no external libs — pure C++)
+//    3. On Windows: open the Windows Print dialog via ShellExecuteEx
+//       so the user can pick any printer including "Microsoft Print
+//       to PDF", "Save as PDF", or a real thermal printer.
+//    4. On Linux/macOS: send ESC/POS bytes to a device, OR generate
+//       the PDF and open it with the system viewer for printing.
+//
+//  Build (Windows, MinGW/MSVC):
+//    g++ -o receipt receipt.cpp -lshell32 -lcomdlg32
+//    cl receipt.cpp shell32.lib comdlg32.lib
+//
+//  Build (Linux / macOS):
+//    g++ -o receipt receipt.cpp
+//
+//  Run:   ./receipt       (interactive on all platforms)
+// ============================================================
+
+// ─────────────────────────────────────────────────────────────
+//  Data
+// ─────────────────────────────────────────────────────────────
+struct Item { std::string name; int qty; double price; };
+
+// ─────────────────────────────────────────────────────────────
+//  General helpers
+// ─────────────────────────────────────────────────────────────
+std::string getDateTime() {
+    time_t now = time(0);
+    tm* t = localtime(&now);
+    char buf[64];
+    strftime(buf, sizeof(buf), "%m/%d/%Y  %I:%M %p", t);
+    return std::string(buf);
+}
+
+std::string money(double v) {
+    std::ostringstream s; s << std::fixed << std::setprecision(2) << v; return s.str();
+}
+
+std::string rep(char c, int n) { return std::string(n > 0 ? n : 0, c); }
+
+// ─────────────────────────────────────────────────────────────
+//  Build receipt as a std::vector of plain-text lines
+//  (used by both the PDF renderer and the terminal preview)
+// ─────────────────────────────────────────────────────────────
+const int COL = 42;
+
+std::string centredStr(const std::string& text) {
+    int pad = (COL - (int)text.size()) / 2;
+    return std::string(pad > 0 ? pad : 0, ' ') + text;
+}
+
+std::string labelValue(const std::string& lbl, const std::string& val) {
+    int sp = COL - (int)lbl.size() - (int)val.size();
+    return lbl + std::string(sp > 1 ? sp : 1, ' ') + val;
+}
+
+struct ReceiptLine {
+    std::string text;
+    bool   bold;       // bold weight
+    bool   large;      // double-height (used for store name)
+    bool   centred;
+};
+
+std::vector<ReceiptLine> buildLines(const std::vector<Item>& items, double cash) {
+    std::vector<ReceiptLine> L;
+    const double TAX = 0.08;
+
+    auto add = [&](const std::string& t, bool bold=false, bool large=false, bool ctr=false){
+        L.push_back({t, bold, large, ctr});
+    };
+
+    add("",                       false, false, true);
+    add("THE MORNING BREW",        true,  true,  true);
+    add("123 Maple Street, Suite 4",false,false, true);
+    add("Springfield, IL  62701",  false, false, true);
+    add("Tel: (555) 867-5309",     false, false, true);
+    add("");
+    add(labelValue("Date:",       getDateTime()));
+    add(labelValue("Receipt #:",  "MB-1042"));
+    add(labelValue("Cashier:",    "Jordan T."));
+    add(rep('-', COL));
+
+    // Column headers
+    {
+        std::ostringstream h;
+        h << std::left <<std::setw(18)<<"ITEM" <<std::right<<std::setw(4)<<"QTY"
+          <<std::right<<std::setw(8)<<"PRICE" <<std::right<<std::setw(12)<<"TOTAL";
+        add(h.str(), true);
+    }
+    add(rep('-', COL));
+
+    double subtotal = 0;
+    for (const auto& i : items) {
+        double lt = i.qty * i.price;  subtotal += lt;
+        std::ostringstream ln;
+        ln << std::left <<std::setw(18)<<i.name.substr(0,18)
+           <<std::right<<std::setw(4)<<i.qty
+           <<std::right<<std::setw(8)<<std::fixed<<std::setprecision(2)<<i.price
+           <<std::right<<std::setw(12)<<std::fixed<<std::setprecision(2)<<lt;
+        add(ln.str());
+    }
+
+    double tax   = subtotal * TAX;
+    double total = subtotal + tax;
+
+    add(rep('-', COL));
+    add(std::string(COL - 22, ' ') + "Subtotal:  $" + money(subtotal));
+    add(std::string(COL - 21, ' ') + "Tax (8%):  $" + money(tax));
+    add(rep('-', COL));
+    add(std::string(COL - 18, ' ') + "TOTAL:     $" + money(total), true);
+    add(rep('-', COL));
+    add(std::string(COL - 22, ' ') + "Cash:      $" + money(cash));
+    add(std::string(COL - 23, ' ') + "Change:    $" + money(cash - total));
+    add(rep('=', COL));
+    add("Thank you for your visit!",  false, false, true);
+    add("Wi-Fi: BrewCafe2026",        false, false, true);
+    add("www.morningbrewcafe.com",    false, false, true);
+    add(rep('=', COL));
+    add("");
+
+    return L;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Terminal preview
+// ─────────────────────────────────────────────────────────────
+void previewReceipt(const std::vector<ReceiptLine>& lines) {
+    std::cout << "\n" << rep('=', COL) << "\n";
+    std::cout << "           RECEIPT PREVIEW\n";
+    std::cout << rep('=', COL) << "\n";
+    for (const auto& l : lines)
+        std::cout << (l.centred ? centredStr(l.text) : l.text) << "\n";
+    std::cout << rep('=', COL) << "\n\n";
+}
+
+// ─────────────────────────────────────────────────────────────
+//  PDF generation (pure C++, no external libs)
+//
+//  Produces a narrow receipt-style PDF (72mm ≈ 204pt wide).
+//  Uses Courier (monospace) so column alignment is preserved.
+// ─────────────────────────────────────────────────────────────
+std::string escapePDF(const std::string& s) {
+    std::string out;
+    for (unsigned char c : s) {
+        if      (c == '(')  out += "\\(";
+        else if (c == ')')  out += "\\)";
+        else if (c == '\\') out += "\\\\";
+        else if (c >= 32 && c < 128) out += c;
+        else out += ' ';   // skip non-ASCII safely
+    }
+    return out;
+}
+
+bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path) {
+    // Page dimensions: 204pt wide (≈72mm), tall enough for content
+    const double PAGE_W  = 204.0;
+    const double MARGIN  = 6.0;
+    const double FONT_N  = 7.5;   // normal font size (pt)
+    const double FONT_L  = 11.0;  // large (store name)
+    const double LINE_H  = 9.5;   // line height normal
+    const double LINE_HL = 13.0;  // line height large
+
+    // Calculate total height needed
+    double totalH = MARGIN * 2;
+    for (const auto& l : lines)
+        totalH += l.large ? LINE_HL : LINE_H;
+
+    const double PAGE_H = totalH + 20;
+
+    // ── Build PDF objects ──────────────────────────────────────
+    std::ostringstream pdf;
+    std::vector<std::size_t> offsets;   // byte offsets of each object
+
+    auto startObj = [&](int n) {
+        while ((int)offsets.size() < n) offsets.push_back(0);
+        offsets[n - 1] = pdf.str().size();
+        pdf << n << " 0 obj\n";
+    };
+
+    pdf << "%PDF-1.4\n";
+
+    // Obj 1: Catalog
+    startObj(1);
+    pdf << "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+
+    // Obj 2: Pages
+    startObj(2);
+    pdf << "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+
+    // Obj 3: Page
+    startObj(3);
+    pdf << "<< /Type /Page /Parent 2 0 R\n"
+        << "   /MediaBox [0 0 " << PAGE_W << " " << PAGE_H << "]\n"
+        << "   /Contents 4 0 R\n"
+        << "   /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >>\n"
+        << ">>\nendobj\n";
+
+    // Obj 4: Content stream — use absolute Tm per line to avoid Td drift
+    {
+        std::ostringstream cs;
+
+        double y = PAGE_H - MARGIN - FONT_L;
+
+        for (const auto& l : lines) {
+            double fs = l.large ? FONT_L : FONT_N;
+            double lh = l.large ? LINE_HL : LINE_H;
+            std::string fn = (l.bold || l.large) ? "/F2" : "/F1";
+
+            // Courier char width ≈ 0.6 * fontSize
+            double x = MARGIN;
+            if (l.centred && !l.text.empty()) {
+                double textW = (double)l.text.size() * fs * 0.6;
+                x = (PAGE_W - textW) / 2.0;
+                if (x < MARGIN) x = MARGIN;
+            }
+
+            // BT/ET around every line + Tm for absolute positioning
+            cs << "BT\n";
+            cs << fn << " " << std::fixed << std::setprecision(2) << fs << " Tf\n";
+            cs << "1 0 0 1 " << std::fixed << std::setprecision(2) << x
+               << " " << std::fixed << std::setprecision(2) << y << " Tm\n";
+            cs << "(" << escapePDF(l.text) << ") Tj\n";
+            cs << "ET\n";
+
+            y -= lh;
+        }
+
+        std::string stream = cs.str();
+
+        startObj(4);
+        pdf << "<< /Length " << stream.size() << " >>\nstream\n"
+            << stream << "endstream\nendobj\n";
+    }
+
+    // Obj 5: Font Courier (normal)
+    startObj(5);
+    pdf << "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n";
+
+    // Obj 6: Font Courier-Bold
+    startObj(6);
+    pdf << "<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>\nendobj\n";
+
+    // ── Cross-reference table ──────────────────────────────────
+    std::size_t xrefOffset = pdf.str().size();
+    int numObjs = 6;
+    pdf << "xref\n0 " << (numObjs + 1) << "\n";
+    pdf << "0000000000 65535 f \n";
+    for (int i = 0; i < numObjs; ++i) {
+        char entry[21];
+        snprintf(entry, sizeof(entry), "%010zu 00000 n \n", offsets[i]);
+        pdf << entry;
+    }
+    pdf << "trailer\n<< /Size " << (numObjs + 1) << " /Root 1 0 R >>\n";
+    pdf << "startxref\n" << xrefOffset << "\n%%EOF\n";
+
+    // ── Write file ─────────────────────────────────────────────
+    std::ofstream f(path, std::ios::binary);
+    if (!f.is_open()) return false;
+    std::string data = pdf.str();
+    f.write(data.data(), data.size());
+    return f.good();
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ESC/POS helpers (Linux / macOS thermal printer path)
+// ─────────────────────────────────────────────────────────────
+#ifndef _WIN32
+namespace ESC {
+    const std::string INIT        = "\x1B\x40";
+    const std::string ALIGN_LEFT  = "\x1B\x61\x00";
+    const std::string ALIGN_CTR   = "\x1B\x61\x01";
+    const std::string BOLD_ON     = "\x1B\x45\x01";
+    const std::string BOLD_OFF    = "\x1B\x45\x00";
+    const std::string DOUBLE_H_ON = "\x1B\x21\x10";
+    const std::string NORMAL_SIZE = "\x1B\x21\x00";
+    const std::string LF          = "\x0A";
+    const std::string CUT_PARTIAL = "\x1D\x56\x01";
+    std::string feedLines(int n)  { return std::string("\x1B\x64") + char(n); }
+}
+
+std::string buildESCPOS(const std::vector<ReceiptLine>& lines) {
+    std::ostringstream r;
+    r << ESC::INIT;
+    for (const auto& l : lines) {
+        r << (l.centred ? ESC::ALIGN_CTR : ESC::ALIGN_LEFT);
+        if (l.large)  r << ESC::BOLD_ON << ESC::DOUBLE_H_ON;
+        else if (l.bold) r << ESC::BOLD_ON;
+        r << l.text << ESC::LF;
+        if (l.large || l.bold) r << ESC::NORMAL_SIZE << ESC::BOLD_OFF;
+    }
+    r << ESC::feedLines(4) << ESC::CUT_PARTIAL;
+    return r.str();
+}
+
+std::vector<std::string> detectPrinters() {
+    std::vector<std::string> found;
+    std::vector<std::pair<std::string,std::string>> searches = {
+        {"/dev/usb","lp"},{"/dev","ttyUSB"},{"/dev","ttyS"}
+    };
+    for (auto& [dir,prefix] : searches) {
+        DIR* d = opendir(dir.c_str());
+        if (!d) continue;
+        dirent* e;
+        while ((e = readdir(d)) != nullptr) {
+            std::string name = e->d_name;
+            if (name.substr(0, prefix.size()) != prefix) continue;
+            std::string path = dir + "/" + name;
+            struct stat st;
+            if (stat(path.c_str(), &st) == 0 && S_ISCHR(st.st_mode))
+                found.push_back(path);
+        }
+        closedir(d);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+#endif
+
+// ─────────────────────────────────────────────────────────────
+//  Prompts
+// ─────────────────────────────────────────────────────────────
+int promptCopies() {
+    return 1;
+}
+
+bool confirmPrint() {
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Platform print functions
+// ─────────────────────────────────────────────────────────────
+#ifdef _WIN32
+// On Windows: generate PDF, then invoke ShellExecuteEx with verb
+// "print" → Windows shows the standard Print dialog where the user
+// can select "Microsoft Print to PDF" or any installed printer.
+bool windowsPrint(const std::string& pdfPath, int copies) {
+    // Build absolute path
+    char absPath[MAX_PATH];
+    GetFullPathNameA(pdfPath.c_str(), MAX_PATH, absPath, nullptr);
+
+    for (int c = 0; c < copies; ++c) {
+        SHELLEXECUTEINFOA sei = {};
+        sei.cbSize       = sizeof(sei);
+        sei.fMask        = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.hwnd         = nullptr;
+        sei.lpVerb       = "print";          // opens Print dialog
+        sei.lpFile       = absPath;
+        sei.lpParameters = nullptr;
+        sei.nShow        = SW_SHOWNORMAL;
+
+        if (!ShellExecuteExA(&sei)) {
+            DWORD err = GetLastError();
+            std::cerr << "ShellExecuteEx failed (error " << err << ")\n";
+            std::cerr << "Falling back: opening PDF for manual printing...\n";
+            // Fallback: just open the PDF so user can Ctrl+P manually
+            ShellExecuteA(nullptr, "open", absPath, nullptr, nullptr, SW_SHOWNORMAL);
+            return true;
+        }
+        if (sei.hProcess) {
+            WaitForSingleObject(sei.hProcess, 30000);
+            CloseHandle(sei.hProcess);
+        }
+        if (c < copies - 1) Sleep(1500);   // brief gap between copies
+    }
+    return true;
+}
+#else
+// On Linux/macOS: offer PDF viewer or direct ESC/POS device
+bool unixPrint(const std::string& pdfPath, const std::vector<ReceiptLine>& lines,
+               const std::string& device, int copies) {
+    if (!device.empty()) {
+        // ESC/POS raw device
+        std::string escdata = buildESCPOS(lines);
+        std::ofstream pr(device, std::ios::binary);
+        if (!pr.is_open()) {
+            std::cerr << "Cannot open '" << device << "'. Try sudo chmod a+rw " << device << "\n";
+            return false;
+        }
+        for (int c = 0; c < copies; ++c)
+            pr.write(escdata.data(), escdata.size());
+        return pr.good();
+    } else {
+        // Open PDF with system viewer; user prints from there
+        std::string cmd = "xdg-open \"" + pdfPath + "\" 2>/dev/null || "
+                     "open \""     + pdfPath + "\" 2>/dev/null || "
+                     "evince \""   + pdfPath + "\" 2>/dev/null &";
+        system(cmd.c_str());
+        std::cout << "  PDF opened in viewer — use File > Print to select your printer.\n";
+        return true;
+    }
+}
+#endif
+
+// ─────────────────────────────────────────────────────────────
+//  Selection menus
+// ─────────────────────────────────────────────────────────────
+#ifdef _WIN32
+std::string selectDestinationWindows() {
+    std::cout << "\n" << rep('=', COL) << "\n";
+    std::cout << "         PRINT DESTINATION\n";
+    std::cout << rep('=', COL) << "\n";
+    std::cout << "  [1] Microsoft Print to PDF  (via Print dialog)\n";
+    std::cout << "  [2] Any installed printer   (via Print dialog)\n";
+    std::cout << "  [3] Save PDF only (no print dialog)\n";
+    std::cout << "  [0] Cancel\n";
+    std::cout << rep('-', COL) << "\n";
+    std::cout << "  Select: ";
+    std::string s; std::getline(std::cin, s);
+    return s;
+}
+#else
+std::string selectDestinationUnix() {
+    std::cout << "\n" << rep('=', COL) << "\n";
+    std::cout << "         PRINT DESTINATION\n";
+    std::cout << rep('=', COL) << "\n";
+
+    std::vector<std::string> devices = detectPrinters();
+    if (!devices.empty()) {
+        std::cout << "  Detected ESC/POS device(s):\n";
+        for (std::size_t i = 0; i < devices.size(); ++i)
+            std::cout << "    [" << (i+1) << "] " << devices[i] << "\n";
+        std::cout << "\n";
+    }
+    std::cout << "  [P] Open PDF in system viewer (then print from there)\n";
+    std::cout << "  [M] Enter device path manually\n";
+    std::cout << "  [0] Cancel\n";
+    std::cout << rep('-', COL) << "\n";
+    std::cout << "  Select: ";
+
+    std::string s; std::getline(std::cin, s);
+    if (s == "P" || s == "p") return "PDF";
+    if (s == "0" || s.empty()) return "";
+    if (s == "M" || s == "m") {
+        std::cout << "  Device path: ";
+        std::getline(std::cin, s);
+        return s;
+    }
+    try {
+        int idx = std::stoi(s) - 1;
+        if (idx >= 0 && idx < (int)devices.size()) return devices[idx];
+    } catch (...) {}
+    return "PDF";
+}
+#endif
+
+// ─────────────────────────────────────────────────────────────
+//  Main Print Receipt Function
+// ─────────────────────────────────────────────────────────────
+
+void printReceipt() {
+    std::vector<Item> items = {
+        {"Americano Coffee", 1, 3.50},
+        {"Blueberry Muffin", 2, 2.75},
+        {"Greek Yogurt",     1, 4.25},
+        {"Orange Juice (L)", 1, 5.00},
+        {"Avocado Toast",    1, 8.50},
+    };
+
+    std::vector<ReceiptLine> lines = buildLines(items, 35.00);
+
+    // ── Step 1: Preview ────────────────────────────────────────
+    previewReceipt(lines);
+
+    // ── Step 2: Generate PDF (always — used by all paths) ──────
+    std::string pdfPath = "receipt.pdf";
+    if (!generatePDF(lines, pdfPath)) {
+        std::cerr << "Error: could not write " << pdfPath << "\n";
+        return;
+    }
+    std::cout << "  PDF saved: " << pdfPath << "\n";
+
+#ifdef _WIN32
+    // ── Windows flow ──────────────────────────────────────────
+    std::string choice = selectDestinationWindows();
+
+    if (choice == "0" || choice.empty()) {
+        std::cout << "\n  Cancelled. PDF is saved as: " << pdfPath << "\n\n";
+        return;
+    }
+    if (choice == "3") {
+        std::cout << "\n  PDF saved as: " << pdfPath << "\n\n";
+        return;
+    }
+
+    // choices 1 and 2 both open the Windows Print dialog
+    int copies = promptCopies();
+
+    std::cout << "\n  Opening Windows Print dialog...\n";
+    std::cout << "  Select \"Microsoft Print to PDF\" (or any printer) and click Print.\n\n";
+    if (windowsPrint(pdfPath, copies))
+        std::cout << "  Done!\n\n";
+    else
+        return;
+
+#else
+    // ── Linux / macOS flow ────────────────────────────────────
+    std::string dest = selectDestinationUnix();
+
+    if (dest.empty()) {
+        std::cout << "\n  Cancelled. PDF saved as: " << pdfPath << "\n\n";
+        return;
+    }
+
+    int copies = promptCopies();
+
+    std::string confirmDest = (dest == "PDF") ? "System PDF viewer" : dest;
+
+    if (!unixPrint(pdfPath, lines, (dest == "PDF") ? "" : dest, copies))
+        return;
+    std::cout << "  Done!\n\n";
+#endif
+    return;
+}
+
+/**
+ * barcode_reader_api
+ *
+ * Pure C++ 1D Barcode Reader (EAN-13 / UPC-A / Code-128)
+ * - Camera: Windows DirectShow (OS-level COM API, no third-party libs)
+ *
+ * Compile in Code::Blocks
+ *
+ * Go to Project → Build Options → Linker settings → Link libraries → Add the following:
+ *
+ * ole32
+ * oleaut32
+ * strmiids
+ * uuid
+ *
+ * Usage:
+ *   std::string code = readBarcodeFromCamera();
+ *   std::cout << code << std::endl;
+ */
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Minimal COM smart pointer (no ATL/WRL)
@@ -793,12 +1329,82 @@ void loginMenu()
     int selectedIndex = selectOptions(choices);
     std::cout << "Selected: " << choices[selectedIndex];
 }
+//helera ni parejas
+
+#include <iostream>
+#include <vector>
+
+struct Items {
+    std::string itemName;
+    int itemQuantity;
+    double itemPrice;
+};
+
+void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quantityInput, double priceInput) {
+    for (Items& item : ReceiptList) {
+        if (item.itemName == nameInput) {
+            item.itemQuantity += quantityInput;
+            return;
+        }
+    }
+    Items itemsCheckout;
+    itemsCheckout.itemName     = nameInput;
+    itemsCheckout.itemQuantity = quantityInput;
+    itemsCheckout.itemPrice        = priceInput;
+    ReceiptList.push_back(itemsCheckout);
+}
+
+void ReceiptPrintList(std::vector<Items>& ReceiptList) {
+    double total = 0;
+
+    for (Items item : ReceiptList) {
+        double subtotal = item.itemPrice * item.itemQuantity;
+        total += subtotal;
+
+        std::cout << "\n---\n";
+        std::cout << item.itemQuantity << "\t";
+        std::cout << item.itemName     << "\t";
+        std::cout << "$" << item.itemPrice << "\t";
+        std::cout << "Subtotal: $" << subtotal << std::endl;
+        std::cout << "---\n";
+    }
+
+    std::cout << "\nTOTAL: $" << total << std::endl;
+}
+
+void checkingoutItems() {
+    std::vector<Items> receiptList;
+    std::string ITEMS;
+    int QTY;
+    double PRICE;
+
+    do {
+        std::cout << "Enter item (or press Enter to stop): ";
+        std::getline(std::cin, ITEMS);
+
+        if (ITEMS == "") break;
+
+        std::cout << "Enter quantity: ";
+        std::cin  >> QTY;
+        std::cin.ignore();
+
+        std::cout << "Enter price: ";
+        std::cin  >> PRICE;
+        std::cin.ignore();
+
+        itemInput(receiptList, ITEMS, QTY, PRICE);
+
+    } while (ITEMS != "");
+
+    ReceiptPrintList(receiptList);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
 
+    /*
     Employee tryInput = {"Wino", "pogi2024"};
     std::cout << "User: " << tryInput.username << std::endl;
     std::cout << "Password: " << tryInput.password << std::endl;
@@ -814,5 +1420,9 @@ int main() {
         std::cout << "no matching user found";
     }
     return 0;
+
+    */
+    checkingoutItems();
+    printReceipt();
 
 }
