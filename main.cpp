@@ -1169,13 +1169,6 @@ int itemsToArrayMaxIndex(int items)
     return --items;
 }
 
-void goToConsoleCoordinates(short x, short y)
-{
-    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    COORD position = {x, y};
-    SetConsoleCursorPosition(handleSTDOutput, position);
-}
-
 int updateIndexChoice(int indexChoice,
                       int action,
                       int indexHighestLimit,
@@ -1221,10 +1214,15 @@ void printOptions(std::vector<std::string> options, int indexChoice)
     }
 }
 
-int selectOptions(std::vector<std::string> options) {
+int selectOptions(std::vector<std::string> options,
+                  std::string headerText = "",
+                  std::string footerText = "")
+{
     int indexChoice = STARTING_INDEX;
     system("cls");
+    std::cout << headerText;
     printOptions(options, indexChoice);
+    std::cout << footerText;
     int keyInt;
     do
     {
@@ -1236,18 +1234,31 @@ int selectOptions(std::vector<std::string> options) {
                 case UP_ARROW_KEY_INT:
                     indexChoice = updateIndexChoice(indexChoice, GO_UP, itemsToArrayMaxIndex(options.size()));
                     system("cls");
+                    std::cout << headerText;
                     printOptions(options, indexChoice);
+                    std::cout << footerText;
                     break;
                 case DOWN_ARROW_KEY_INT:
                     indexChoice = updateIndexChoice(indexChoice, GO_DOWN, itemsToArrayMaxIndex(options.size()));
                     system("cls");
+                    std::cout << headerText;
                     printOptions(options, indexChoice);
+                    std::cout << footerText;
                     break;
              }
         }
     } while (keyInt != ENTER_KEY_PRESSED);
 
     return indexChoice;
+}
+
+void ShowConsoleCursor(bool showFlag) {
+    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_CURSOR_INFO cursorInfo;
+
+    GetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
+    cursorInfo.bVisible = showFlag;
+    SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1257,6 +1268,11 @@ int selectOptions(std::vector<std::string> options) {
 struct Employee {
     std::string username;
     std::string password;
+};
+
+struct UserInputDetails {
+    std::string choiceString;
+    std::string currentValue;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1284,19 +1300,19 @@ int barcodeValueFromCamera()
     return 0;
 }
 
-void ShowConsoleCursor(bool showFlag) {
-    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    CONSOLE_CURSOR_INFO cursorInfo;
+const int USERNAME_INDEX = 0;
+const int PASSWORD_INDEX = 1;
+const int LOGIN_INDEX = 2;
 
-    GetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
-    cursorInfo.bVisible = showFlag; // Set the cursor visibility (FALSE hides it)
-    SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
-}
-
-Employee employeeloginInfo (Employee userInput) {
+Employee employeeloginInfo (Employee userInput)
+{
     std::vector<Employee> employeeList;
     employeeList.push_back({"Wino","pogi2024"});
     employeeList.push_back({"pajares","palmero"});
+
+    // for (int i = 0; i < employeeList.size(); i++) {
+    //     Employee employeeInitialized = employeeList[i];
+    // }
 
     for (const Employee employee : employeeList)
     {
@@ -1313,21 +1329,104 @@ Employee employeeloginInfo (Employee userInput) {
 
 }
 
+UserInputDetails editChoice(UserInputDetails inputDetails, int choiceIndex) {
+    system("cls");
+    std::string userInput;
+    std::string choiceCategoryString;
+    std::cout << inputDetails.choiceString;
+
+    const int BACKSPACE_ASCII = 8;
+    const int ENTER_ASCII = 13;
+
+    char userButtonPressed;
+
+    if (choiceIndex == PASSWORD_INDEX) {
+        while ((userButtonPressed = _getch()) != ENTER_ASCII) {
+            if (userButtonPressed == BACKSPACE_ASCII) {
+                if (!userInput.empty()) {
+                    userInput.pop_back();
+                    std::cout << "\b \b";
+                }
+            } else {
+                userInput += userButtonPressed;
+                std::cout << '*';
+            }
+        }
+    } else while ((userButtonPressed = _getch()) != ENTER_ASCII) {
+        if (userButtonPressed == BACKSPACE_ASCII) {
+            if (!userInput.empty()) {
+                userInput.pop_back();
+                std::cout << "\b \b";
+            }
+        } else {
+            userInput += userButtonPressed;
+            std::cout << userButtonPressed;
+        }
+    }
+
+    UserInputDetails returnValue;
+    if (choiceIndex == PASSWORD_INDEX) {
+        std::string userInputHidden;
+        for (int length = userInput.length(); length > 0; length--) {
+            userInputHidden += '*';
+        }
+        returnValue.choiceString = inputDetails.choiceString + userInputHidden;
+    } else returnValue.choiceString = inputDetails.choiceString + userInput;
+    returnValue.currentValue = userInput;
+    return returnValue;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // menus
 // ─────────────────────────────────────────────────────────────────────────────
 
+void mainPOS(Employee loggedEmployee) {
+
+}
+
 void loginMenu()
 {
-    ShowConsoleCursor(false);
-    std::vector<std::string> choices = {
-        "Email   ",
-        "Password",
-        "Login   "
+    UserInputDetails currentInput;
+    Employee storedInput;
+    std::string headerText =
+            "GROCERY POS\n\n";
+
+    const std::string FOOTER_TEXT_BASE =
+        "\nEnter - Select/Edit \nUp/Down - Navigation\n";
+
+    std::string footerText = FOOTER_TEXT_BASE;
+
+    const std::vector<std::string> CHOICES_BASE = {
+        "Username: ",
+        "Password: ",
+        "Login     "
     };
 
-    int selectedIndex = selectOptions(choices);
-    std::cout << "Selected: " << choices[selectedIndex];
+    std::vector<std::string> choices = CHOICES_BASE;
+
+    while(true) {
+        ShowConsoleCursor(false);
+        int selectedIndex = selectOptions(choices, headerText, footerText);
+        footerText = FOOTER_TEXT_BASE;
+        if (selectedIndex == USERNAME_INDEX) {
+            currentInput.choiceString = CHOICES_BASE[USERNAME_INDEX];
+            currentInput = editChoice(currentInput, selectedIndex);
+            choices[USERNAME_INDEX] = currentInput.choiceString;
+            storedInput.username = currentInput.currentValue;
+        } else if (selectedIndex == PASSWORD_INDEX) {
+            currentInput.choiceString = CHOICES_BASE[PASSWORD_INDEX];
+            currentInput = editChoice(currentInput, selectedIndex);
+            choices[PASSWORD_INDEX] = currentInput.choiceString;
+            storedInput.password = currentInput.currentValue;
+        } else if (selectedIndex == LOGIN_INDEX) {
+            Employee returnedInfo = employeeloginInfo(storedInput);
+            if (returnedInfo.username != "" && returnedInfo.password != "") {
+                system("cls");
+                std::cout << "Welcome, " << returnedInfo.username << "!";
+                break;
+            } else footerText += "INVALID INPUT!\n";
+        }
+    }
 }
 //helera ni parejas
 
@@ -1403,26 +1502,7 @@ void checkingoutItems() {
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
-
-    /*
-    Employee tryInput = {"Wino", "pogi2024"};
-    std::cout << "User: " << tryInput.username << std::endl;
-    std::cout << "Password: " << tryInput.password << std::endl;
-
-    if (employeeloginInfo(tryInput).username != ""
-        ||
-        employeeloginInfo(tryInput).password != ""
-        )
-    {
-        std::cout << "successful login" << std::endl;
-    } else
-    {
-        std::cout << "no matching user found";
-    }
-    return 0;
-
-    */
     checkingoutItems();
     printReceipt();
-
+    return 0;
 }
