@@ -1158,6 +1158,25 @@ std::string readBarcodeFromCamera(int deviceIndex  = 0,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Utils
+// ─────────────────────────────────────────────────────────────────────────────
+
+std::string padEnd(const std::string& str, int targetLength, char padChar = ' ') {
+    if (str.length() >= targetLength) {
+        return str;
+    }
+    std::string paddedString = str;
+    paddedString.append(targetLength - str.length(), padChar);
+    return paddedString;
+}
+
+std::string doubleToStringWithTwoDecimals(double value) {
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(2) << value; // Use std::fixed and setprecision(2)
+    return ss.str();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Menu Selection Functions
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1380,8 +1399,72 @@ UserInputDetails editChoice(UserInputDetails inputDetails, int choiceIndex) {
 // menus
 // ─────────────────────────────────────────────────────────────────────────────
 
-void mainPOS(Employee loggedEmployee) {
+struct CartItems {
+    std::string itemName;
+    double itemPrice;
+    int itemQuantity;
+};
 
+void mainPOS(Employee loggedEmployee) {
+    system("cls");
+    std::vector<std::string> categories = {"Product", "Price", "Quantity"};
+    std::vector<CartItems> cart;
+
+    cart.push_back({"Milo maliit", 12.42, 3});
+    cart.push_back({"Milo malaki", 30.42, 2});
+    cart.push_back({"Itlog jumbo", 10.00, 1});
+    cart.push_back({"kape", 10.00, 1});
+    cart.push_back({"Tomboy na naka mio", 10.00, 1});
+
+    const int SPACES_BETWEEN_COLUMNS = 3;
+    const int PRODUCT_INDEX = 0;
+    const int PRICE_INDEX = 1;
+    const int QUANTITY_INDEX = 2;
+
+    int itemNameMaxLength = 0;
+    int itemPriceMaxLength = 0;
+    int itemQuantityMaxLength = 0;
+
+
+    while (true) {
+        system("cls");
+        std::cout << "Cashier: " << loggedEmployee.username << "\n\n";
+
+        std::cout << "M - Manual Barcode Input" << '\n';
+        std::cout << "S - Scan Barcode" << '\n';
+        std::cout << "E - Edit Quantity" << '\n';
+        std::cout << "R - Remove Item" << '\n';
+        std::cout << "L - Log out" << '\n';
+
+        for (CartItems item : cart) {
+            std::string itemPriceString = doubleToStringWithTwoDecimals(item.itemPrice);
+            std::string itemQuantityString = std::to_string(item.itemQuantity);
+
+            if (item.itemName.length() > itemNameMaxLength) {
+                itemNameMaxLength = item.itemName.length();
+            }
+
+            if (itemPriceString.length() > itemPriceMaxLength) {
+                itemPriceMaxLength = itemPriceString.length();
+            }
+
+            if (itemQuantityString.length() > itemQuantityMaxLength) {
+                itemQuantityMaxLength = itemQuantityString.length();
+            }
+        }
+
+            std::cout << padEnd(categories[PRODUCT_INDEX],  itemNameMaxLength     + SPACES_BETWEEN_COLUMNS);
+            std::cout << padEnd(categories[PRICE_INDEX],    itemPriceMaxLength    + SPACES_BETWEEN_COLUMNS);
+            std::cout << padEnd(categories[QUANTITY_INDEX], itemQuantityMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << std::endl;
+
+        for (CartItems item : cart) {
+            std::cout << padEnd(item.itemName, itemNameMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << padEnd(doubleToStringWithTwoDecimals(item.itemPrice), itemPriceMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << padEnd(std::to_string(item.itemQuantity), itemQuantityMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << std::endl;
+        }
+    }
 }
 
 void loginMenu()
@@ -1422,87 +1505,17 @@ void loginMenu()
             Employee returnedInfo = employeeloginInfo(storedInput);
             if (returnedInfo.username != "" && returnedInfo.password != "") {
                 system("cls");
-                std::cout << "Welcome, " << returnedInfo.username << "!";
+                mainPOS(returnedInfo);
                 break;
             } else footerText += "INVALID INPUT!\n";
         }
     }
-}
-//helera ni parejas
-
-#include <iostream>
-#include <vector>
-
-struct Items {
-    std::string itemName;
-    int itemQuantity;
-    double itemPrice;
-};
-
-void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quantityInput, double priceInput) {
-    for (Items& item : ReceiptList) {
-        if (item.itemName == nameInput) {
-            item.itemQuantity += quantityInput;
-            return;
-        }
-    }
-    Items itemsCheckout;
-    itemsCheckout.itemName     = nameInput;
-    itemsCheckout.itemQuantity = quantityInput;
-    itemsCheckout.itemPrice        = priceInput;
-    ReceiptList.push_back(itemsCheckout);
-}
-
-void ReceiptPrintList(std::vector<Items>& ReceiptList) {
-    double total = 0;
-
-    for (Items item : ReceiptList) {
-        double subtotal = item.itemPrice * item.itemQuantity;
-        total += subtotal;
-
-        std::cout << "\n---\n";
-        std::cout << item.itemQuantity << "\t";
-        std::cout << item.itemName     << "\t";
-        std::cout << "$" << item.itemPrice << "\t";
-        std::cout << "Subtotal: $" << subtotal << std::endl;
-        std::cout << "---\n";
-    }
-
-    std::cout << "\nTOTAL: $" << total << std::endl;
-}
-
-void checkingoutItems() {
-    std::vector<Items> receiptList;
-    std::string ITEMS;
-    int QTY;
-    double PRICE;
-
-    do {
-        std::cout << "Enter item (or press Enter to stop): ";
-        std::getline(std::cin, ITEMS);
-
-        if (ITEMS == "") break;
-
-        std::cout << "Enter quantity: ";
-        std::cin  >> QTY;
-        std::cin.ignore();
-
-        std::cout << "Enter price: ";
-        std::cin  >> PRICE;
-        std::cin.ignore();
-
-        itemInput(receiptList, ITEMS, QTY, PRICE);
-
-    } while (ITEMS != "");
-
-    ReceiptPrintList(receiptList);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
-    checkingoutItems();
-    printReceipt();
+    loginMenu();
     return 0;
 }
