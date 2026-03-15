@@ -734,6 +734,11 @@ struct Employee {
     std::string password;
 };
 
+struct UserInputDetails {
+    std::string choiceString;
+    std::string currentValue;
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // NON-API FUNCTIONS (dito mo lagay custom functions mo pares)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -758,6 +763,10 @@ int barcodeValueFromCamera()
     }
     return 0;
 }
+
+const int USERNAME_INDEX = 0;
+const int PASSWORD_INDEX = 1;
+const int LOGIN_INDEX = 2;
 
 Employee employeeloginInfo (Employee userInput)
 {
@@ -784,26 +793,104 @@ Employee employeeloginInfo (Employee userInput)
 
 }
 
+UserInputDetails editChoice(UserInputDetails inputDetails, int choiceIndex) {
+    system("cls");
+    std::string userInput;
+    std::string choiceCategoryString;
+    std::cout << inputDetails.choiceString;
+
+    const int BACKSPACE_ASCII = 8;
+    const int ENTER_ASCII = 13;
+
+    char userButtonPressed;
+
+    if (choiceIndex == PASSWORD_INDEX) {
+        while ((userButtonPressed = _getch()) != ENTER_ASCII) {
+            if (userButtonPressed == BACKSPACE_ASCII) {
+                if (!userInput.empty()) {
+                    userInput.pop_back();
+                    std::cout << "\b \b";
+                }
+            } else {
+                userInput += userButtonPressed;
+                std::cout << '*';
+            }
+        }
+    } else while ((userButtonPressed = _getch()) != ENTER_ASCII) {
+        if (userButtonPressed == BACKSPACE_ASCII) {
+            if (!userInput.empty()) {
+                userInput.pop_back();
+                std::cout << "\b \b";
+            }
+        } else {
+            userInput += userButtonPressed;
+            std::cout << userButtonPressed;
+        }
+    }
+
+    UserInputDetails returnValue;
+    if (choiceIndex == PASSWORD_INDEX) {
+        std::string userInputHidden;
+        for (int length = userInput.length(); length > 0; length--) {
+            userInputHidden += '*';
+        }
+        returnValue.choiceString = inputDetails.choiceString + userInputHidden;
+    } else returnValue.choiceString = inputDetails.choiceString + userInput;
+    returnValue.currentValue = userInput;
+    return returnValue;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // menus
 // ─────────────────────────────────────────────────────────────────────────────
 
+void mainPOS(Employee loggedEmployee) {
+
+}
+
 void loginMenu()
 {
-    ShowConsoleCursor(false);
+    UserInputDetails currentInput;
+    Employee storedInput;
     std::string headerText =
-        "GROCERY POS\n\n";
-    std::string footerText =
+            "GROCERY POS\n\n";
+
+    const std::string FOOTER_TEXT_BASE =
         "\nEnter - Select/Edit \nUp/Down - Navigation\n";
 
-    std::vector<std::string> choices = {
+    std::string footerText = FOOTER_TEXT_BASE;
+
+    const std::vector<std::string> CHOICES_BASE = {
         "Username: ",
         "Password: ",
         "Login     "
     };
 
-    int selectedIndex = selectOptions(choices, headerText, footerText);
-    std::cout << "Selected: " << choices[selectedIndex];
+    std::vector<std::string> choices = CHOICES_BASE;
+
+    while(true) {
+        ShowConsoleCursor(false);
+        int selectedIndex = selectOptions(choices, headerText, footerText);
+        footerText = FOOTER_TEXT_BASE;
+        if (selectedIndex == USERNAME_INDEX) {
+            currentInput.choiceString = CHOICES_BASE[USERNAME_INDEX];
+            currentInput = editChoice(currentInput, selectedIndex);
+            choices[USERNAME_INDEX] = currentInput.choiceString;
+            storedInput.username = currentInput.currentValue;
+        } else if (selectedIndex == PASSWORD_INDEX) {
+            currentInput.choiceString = CHOICES_BASE[PASSWORD_INDEX];
+            currentInput = editChoice(currentInput, selectedIndex);
+            choices[PASSWORD_INDEX] = currentInput.choiceString;
+            storedInput.password = currentInput.currentValue;
+        } else if (selectedIndex == LOGIN_INDEX) {
+            Employee returnedInfo = employeeloginInfo(storedInput);
+            if (returnedInfo.username != "" && returnedInfo.password != "") {
+                system("cls");
+                std::cout << "Welcome, " << returnedInfo.username << "!";
+                break;
+            } else footerText += "INVALID INPUT!\n";
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
