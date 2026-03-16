@@ -31,12 +31,12 @@
 #include <stdexcept>
 #include <chrono>
 #include <thread>
+#include <limits>
 
 #include <iomanip>
 #include <fstream>
 #include <sstream>
 #include <ctime>
-#include <algorithm>
 
 #define STARTING_INDEX 0
 #define UP_ARROW_KEY_INT 72
@@ -48,28 +48,6 @@
 #pragma comment(lib, "strmiids.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
-
-// ============================================================
-//  receipt.cpp — Receipt printer with PDF + Microsoft Print to PDF
-//
-//  Strategy:
-//    1. Build receipt content as plain text lines
-//    2. Render a proper PDF file (no external libs — pure C++)
-//    3. On Windows: open the Windows Print dialog via ShellExecuteEx
-//       so the user can pick any printer including "Microsoft Print
-//       to PDF", "Save as PDF", or a real thermal printer.
-//    4. On Linux/macOS: send ESC/POS bytes to a device, OR generate
-//       the PDF and open it with the system viewer for printing.
-//
-//  Build (Windows, MinGW/MSVC):
-//    g++ -o receipt receipt.cpp -lshell32 -lcomdlg32
-//    cl receipt.cpp shell32.lib comdlg32.lib
-//
-//  Build (Linux / macOS):
-//    g++ -o receipt receipt.cpp
-//
-//  Run:   ./receipt       (interactive on all platforms)
-// ============================================================
 
 // ─────────────────────────────────────────────────────────────
 //  Data
@@ -95,7 +73,7 @@ std::string rep(char c, int n) { return std::string(n > 0 ? n : 0, c); }
 
 // ─────────────────────────────────────────────────────────────
 //  Build receipt as a std::vector of plain-text lines
-//  (used by both the PDF renderer and the terminal preview)
+//  Now accepts cashier name and transaction datetime.
 // ─────────────────────────────────────────────────────────────
 const int COL = 42;
 
@@ -111,12 +89,18 @@ std::string labelValue(const std::string& lbl, const std::string& val) {
 
 struct ReceiptLine {
     std::string text;
-    bool   bold;       // bold weight
-    bool   large;      // double-height (used for store name)
+    bool   bold;
+    bool   large;
     bool   centred;
 };
 
-std::vector<ReceiptLine> buildLines(const std::vector<Item>& items, double cash) {
+// cashierName  — pulled from the logged-in Employee
+// dateTimeStr  — recorded when the first item was added to the cart
+std::vector<ReceiptLine> buildLines(const std::vector<Item>& items,
+                                    double cash,
+                                    const std::string& cashierName,
+                                    const std::string& dateTimeStr)
+{
     std::vector<ReceiptLine> L;
     const double TAX = 0.08;
 
@@ -124,22 +108,23 @@ std::vector<ReceiptLine> buildLines(const std::vector<Item>& items, double cash)
         L.push_back({t, bold, large, ctr});
     };
 
-    add("",                       false, false, true);
-    add("THE MORNING BREW",        true,  true,  true);
-    add("123 Maple Street, Suite 4",false,false, true);
-    add("Springfield, IL  62701",  false, false, true);
-    add("Tel: (555) 867-5309",     false, false, true);
+    add("",                          false, false, true);
+    add("GROCERY POS",           true,  true,  true);
+    add("67 Samayamin St.",  false, false, true);
+    add("Brgy San Isidro, Rodriguez, Rizal",     false, false, true);
+    add("Tel: 09123456789",        false, false, true);
     add("");
-    add(labelValue("Date:",       getDateTime()));
-    add(labelValue("Receipt #:",  "MB-1042"));
-    add(labelValue("Cashier:",    "Jordan T."));
+    add(labelValue("Date:",      dateTimeStr.empty() ? getDateTime() : dateTimeStr));
+    add(labelValue("Receipt #:", "MB-" + std::to_string((int)(time(0) % 10000))));
+    add(labelValue("Cashier:",   cashierName));
     add(rep('-', COL));
 
-    // Column headers
     {
         std::ostringstream h;
-        h << std::left <<std::setw(18)<<"ITEM" <<std::right<<std::setw(4)<<"QTY"
-          <<std::right<<std::setw(8)<<"PRICE" <<std::right<<std::setw(12)<<"TOTAL";
+        h << std::left  << std::setw(18) << "ITEM"
+          << std::right << std::setw(4)  << "QTY"
+          << std::right << std::setw(8)  << "PRICE"
+          << std::right << std::setw(12) << "TOTAL";
         add(h.str(), true);
     }
     add(rep('-', COL));
@@ -148,10 +133,10 @@ std::vector<ReceiptLine> buildLines(const std::vector<Item>& items, double cash)
     for (const auto& i : items) {
         double lt = i.qty * i.price;  subtotal += lt;
         std::ostringstream ln;
-        ln << std::left <<std::setw(18)<<i.name.substr(0,18)
-           <<std::right<<std::setw(4)<<i.qty
-           <<std::right<<std::setw(8)<<std::fixed<<std::setprecision(2)<<i.price
-           <<std::right<<std::setw(12)<<std::fixed<<std::setprecision(2)<<lt;
+        ln << std::left  << std::setw(18) << i.name.substr(0, 18)
+           << std::right << std::setw(4)  << i.qty
+           << std::right << std::setw(8)  << std::fixed << std::setprecision(2) << i.price
+           << std::right << std::setw(12) << std::fixed << std::setprecision(2) << lt;
         add(ln.str());
     }
 
@@ -159,17 +144,15 @@ std::vector<ReceiptLine> buildLines(const std::vector<Item>& items, double cash)
     double total = subtotal + tax;
 
     add(rep('-', COL));
-    add(std::string(COL - 22, ' ') + "Subtotal:  $" + money(subtotal));
-    add(std::string(COL - 21, ' ') + "Tax (8%):  $" + money(tax));
+    add(std::string(COL - 25, ' ') + "Subtotal:  PHP " + money(subtotal));
+    add(std::string(COL - 24, ' ') + "Tax (8%):  PHP " + money(tax));
     add(rep('-', COL));
-    add(std::string(COL - 18, ' ') + "TOTAL:     $" + money(total), true);
+    add(std::string(COL - 21, ' ') + "TOTAL:     PHP " + money(total), true);
     add(rep('-', COL));
-    add(std::string(COL - 22, ' ') + "Cash:      $" + money(cash));
-    add(std::string(COL - 23, ' ') + "Change:    $" + money(cash - total));
+    add(std::string(COL - 25, ' ') + "Cash:      PHP " + money(cash));
+    add(std::string(COL - 26, ' ') + "Change:    PHP " + money(cash - total));
     add(rep('=', COL));
     add("Thank you for your visit!",  false, false, true);
-    add("Wi-Fi: BrewCafe2026",        false, false, true);
-    add("www.morningbrewcafe.com",    false, false, true);
     add(rep('=', COL));
     add("");
 
@@ -190,9 +173,6 @@ void previewReceipt(const std::vector<ReceiptLine>& lines) {
 
 // ─────────────────────────────────────────────────────────────
 //  PDF generation (pure C++, no external libs)
-//
-//  Produces a narrow receipt-style PDF (72mm ≈ 204pt wide).
-//  Uses Courier (monospace) so column alignment is preserved.
 // ─────────────────────────────────────────────────────────────
 std::string escapePDF(const std::string& s) {
     std::string out;
@@ -201,30 +181,26 @@ std::string escapePDF(const std::string& s) {
         else if (c == ')')  out += "\\)";
         else if (c == '\\') out += "\\\\";
         else if (c >= 32 && c < 128) out += c;
-        else out += ' ';   // skip non-ASCII safely
+        else out += ' ';
     }
     return out;
 }
 
 bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path) {
-    // Page dimensions: 204pt wide (≈72mm), tall enough for content
     const double PAGE_W  = 204.0;
     const double MARGIN  = 6.0;
-    const double FONT_N  = 7.5;   // normal font size (pt)
-    const double FONT_L  = 11.0;  // large (store name)
-    const double LINE_H  = 9.5;   // line height normal
-    const double LINE_HL = 13.0;  // line height large
+    const double FONT_N  = 7.5;
+    const double FONT_L  = 11.0;
+    const double LINE_H  = 9.5;
+    const double LINE_HL = 13.0;
 
-    // Calculate total height needed
     double totalH = MARGIN * 2;
     for (const auto& l : lines)
         totalH += l.large ? LINE_HL : LINE_H;
-
     const double PAGE_H = totalH + 20;
 
-    // ── Build PDF objects ──────────────────────────────────────
     std::ostringstream pdf;
-    std::vector<std::size_t> offsets;   // byte offsets of each object
+    std::vector<std::size_t> offsets;
 
     auto startObj = [&](int n) {
         while ((int)offsets.size() < n) offsets.push_back(0);
@@ -234,15 +210,12 @@ bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path)
 
     pdf << "%PDF-1.4\n";
 
-    // Obj 1: Catalog
     startObj(1);
     pdf << "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
 
-    // Obj 2: Pages
     startObj(2);
     pdf << "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
 
-    // Obj 3: Page
     startObj(3);
     pdf << "<< /Type /Page /Parent 2 0 R\n"
         << "   /MediaBox [0 0 " << PAGE_W << " " << PAGE_H << "]\n"
@@ -250,10 +223,8 @@ bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path)
         << "   /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >>\n"
         << ">>\nendobj\n";
 
-    // Obj 4: Content stream — use absolute Tm per line to avoid Td drift
     {
         std::ostringstream cs;
-
         double y = PAGE_H - MARGIN - FONT_L;
 
         for (const auto& l : lines) {
@@ -261,7 +232,6 @@ bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path)
             double lh = l.large ? LINE_HL : LINE_H;
             std::string fn = (l.bold || l.large) ? "/F2" : "/F1";
 
-            // Courier char width ≈ 0.6 * fontSize
             double x = MARGIN;
             if (l.centred && !l.text.empty()) {
                 double textW = (double)l.text.size() * fs * 0.6;
@@ -269,11 +239,10 @@ bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path)
                 if (x < MARGIN) x = MARGIN;
             }
 
-            // BT/ET around every line + Tm for absolute positioning
             cs << "BT\n";
             cs << fn << " " << std::fixed << std::setprecision(2) << fs << " Tf\n";
             cs << "1 0 0 1 " << std::fixed << std::setprecision(2) << x
-               << " " << std::fixed << std::setprecision(2) << y << " Tm\n";
+               << " "        << std::fixed << std::setprecision(2) << y << " Tm\n";
             cs << "(" << escapePDF(l.text) << ") Tj\n";
             cs << "ET\n";
 
@@ -281,21 +250,17 @@ bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path)
         }
 
         std::string stream = cs.str();
-
         startObj(4);
         pdf << "<< /Length " << stream.size() << " >>\nstream\n"
             << stream << "endstream\nendobj\n";
     }
 
-    // Obj 5: Font Courier (normal)
     startObj(5);
     pdf << "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n";
 
-    // Obj 6: Font Courier-Bold
     startObj(6);
     pdf << "<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>\nendobj\n";
 
-    // ── Cross-reference table ──────────────────────────────────
     std::size_t xrefOffset = pdf.str().size();
     int numObjs = 6;
     pdf << "xref\n0 " << (numObjs + 1) << "\n";
@@ -308,7 +273,6 @@ bool generatePDF(const std::vector<ReceiptLine>& lines, const std::string& path)
     pdf << "trailer\n<< /Size " << (numObjs + 1) << " /Root 1 0 R >>\n";
     pdf << "startxref\n" << xrefOffset << "\n%%EOF\n";
 
-    // ── Write file ─────────────────────────────────────────────
     std::ofstream f(path, std::ios::binary);
     if (!f.is_open()) return false;
     std::string data = pdf.str();
@@ -338,8 +302,8 @@ std::string buildESCPOS(const std::vector<ReceiptLine>& lines) {
     r << ESC::INIT;
     for (const auto& l : lines) {
         r << (l.centred ? ESC::ALIGN_CTR : ESC::ALIGN_LEFT);
-        if (l.large)  r << ESC::BOLD_ON << ESC::DOUBLE_H_ON;
-        else if (l.bold) r << ESC::BOLD_ON;
+        if (l.large)       r << ESC::BOLD_ON << ESC::DOUBLE_H_ON;
+        else if (l.bold)   r << ESC::BOLD_ON;
         r << l.text << ESC::LF;
         if (l.large || l.bold) r << ESC::NORMAL_SIZE << ESC::BOLD_OFF;
     }
@@ -372,25 +336,10 @@ std::vector<std::string> detectPrinters() {
 #endif
 
 // ─────────────────────────────────────────────────────────────
-//  Prompts
-// ─────────────────────────────────────────────────────────────
-int promptCopies() {
-    return 1;
-}
-
-bool confirmPrint() {
-    return true;
-}
-
-// ─────────────────────────────────────────────────────────────
 //  Platform print functions
 // ─────────────────────────────────────────────────────────────
 #ifdef _WIN32
-// On Windows: generate PDF, then invoke ShellExecuteEx with verb
-// "print" → Windows shows the standard Print dialog where the user
-// can select "Microsoft Print to PDF" or any installed printer.
 bool windowsPrint(const std::string& pdfPath, int copies) {
-    // Build absolute path
     char absPath[MAX_PATH];
     GetFullPathNameA(pdfPath.c_str(), MAX_PATH, absPath, nullptr);
 
@@ -399,7 +348,7 @@ bool windowsPrint(const std::string& pdfPath, int copies) {
         sei.cbSize       = sizeof(sei);
         sei.fMask        = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
         sei.hwnd         = nullptr;
-        sei.lpVerb       = "print";          // opens Print dialog
+        sei.lpVerb       = "print";
         sei.lpFile       = absPath;
         sei.lpParameters = nullptr;
         sei.nShow        = SW_SHOWNORMAL;
@@ -408,7 +357,6 @@ bool windowsPrint(const std::string& pdfPath, int copies) {
             DWORD err = GetLastError();
             std::cerr << "ShellExecuteEx failed (error " << err << ")\n";
             std::cerr << "Falling back: opening PDF for manual printing...\n";
-            // Fallback: just open the PDF so user can Ctrl+P manually
             ShellExecuteA(nullptr, "open", absPath, nullptr, nullptr, SW_SHOWNORMAL);
             return true;
         }
@@ -416,16 +364,14 @@ bool windowsPrint(const std::string& pdfPath, int copies) {
             WaitForSingleObject(sei.hProcess, 30000);
             CloseHandle(sei.hProcess);
         }
-        if (c < copies - 1) Sleep(1500);   // brief gap between copies
+        if (c < copies - 1) Sleep(1500);
     }
     return true;
 }
 #else
-// On Linux/macOS: offer PDF viewer or direct ESC/POS device
 bool unixPrint(const std::string& pdfPath, const std::vector<ReceiptLine>& lines,
                const std::string& device, int copies) {
     if (!device.empty()) {
-        // ESC/POS raw device
         std::string escdata = buildESCPOS(lines);
         std::ofstream pr(device, std::ios::binary);
         if (!pr.is_open()) {
@@ -436,10 +382,9 @@ bool unixPrint(const std::string& pdfPath, const std::vector<ReceiptLine>& lines
             pr.write(escdata.data(), escdata.size());
         return pr.good();
     } else {
-        // Open PDF with system viewer; user prints from there
         std::string cmd = "xdg-open \"" + pdfPath + "\" 2>/dev/null || "
-                     "open \""     + pdfPath + "\" 2>/dev/null || "
-                     "evince \""   + pdfPath + "\" 2>/dev/null &";
+                          "open \""     + pdfPath + "\" 2>/dev/null || "
+                          "evince \""   + pdfPath + "\" 2>/dev/null &";
         system(cmd.c_str());
         std::cout << "  PDF opened in viewer — use File > Print to select your printer.\n";
         return true;
@@ -499,95 +444,6 @@ std::string selectDestinationUnix() {
 }
 #endif
 
-// ─────────────────────────────────────────────────────────────
-//  Main Print Receipt Function
-// ─────────────────────────────────────────────────────────────
-
-void printReceipt() {
-    std::vector<Item> items = {
-        {"Americano Coffee", 1, 3.50},
-        {"Blueberry Muffin", 2, 2.75},
-        {"Greek Yogurt",     1, 4.25},
-        {"Orange Juice (L)", 1, 5.00},
-        {"Avocado Toast",    1, 8.50},
-    };
-
-    std::vector<ReceiptLine> lines = buildLines(items, 35.00);
-
-    // ── Step 1: Preview ────────────────────────────────────────
-    previewReceipt(lines);
-
-    // ── Step 2: Generate PDF (always — used by all paths) ──────
-    std::string pdfPath = "receipt.pdf";
-    if (!generatePDF(lines, pdfPath)) {
-        std::cerr << "Error: could not write " << pdfPath << "\n";
-        return;
-    }
-    std::cout << "  PDF saved: " << pdfPath << "\n";
-
-#ifdef _WIN32
-    // ── Windows flow ──────────────────────────────────────────
-    std::string choice = selectDestinationWindows();
-
-    if (choice == "0" || choice.empty()) {
-        std::cout << "\n  Cancelled. PDF is saved as: " << pdfPath << "\n\n";
-        return;
-    }
-    if (choice == "3") {
-        std::cout << "\n  PDF saved as: " << pdfPath << "\n\n";
-        return;
-    }
-
-    // choices 1 and 2 both open the Windows Print dialog
-    int copies = promptCopies();
-
-    std::cout << "\n  Opening Windows Print dialog...\n";
-    std::cout << "  Select \"Microsoft Print to PDF\" (or any printer) and click Print.\n\n";
-    if (windowsPrint(pdfPath, copies))
-        std::cout << "  Done!\n\n";
-    else
-        return;
-
-#else
-    // ── Linux / macOS flow ────────────────────────────────────
-    std::string dest = selectDestinationUnix();
-
-    if (dest.empty()) {
-        std::cout << "\n  Cancelled. PDF saved as: " << pdfPath << "\n\n";
-        return;
-    }
-
-    int copies = promptCopies();
-
-    std::string confirmDest = (dest == "PDF") ? "System PDF viewer" : dest;
-
-    if (!unixPrint(pdfPath, lines, (dest == "PDF") ? "" : dest, copies))
-        return;
-    std::cout << "  Done!\n\n";
-#endif
-    return;
-}
-
-/**
- * barcode_reader_api
- *
- * Pure C++ 1D Barcode Reader (EAN-13 / UPC-A / Code-128)
- * - Camera: Windows DirectShow (OS-level COM API, no third-party libs)
- *
- * Compile in Code::Blocks
- *
- * Go to Project → Build Options → Linker settings → Link libraries → Add the following:
- *
- * ole32
- * oleaut32
- * strmiids
- * uuid
- *
- * Usage:
- *   std::string code = readBarcodeFromCamera();
- *   std::cout << code << std::endl;
- */
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Minimal COM smart pointer (no ATL/WRL)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -608,7 +464,7 @@ struct ComPtr {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ISampleGrabberCB / ISampleGrabber (redefined; qedit.h is often absent)
+// ISampleGrabberCB / ISampleGrabber
 // ─────────────────────────────────────────────────────────────────────────────
 DEFINE_GUID(IID_ISampleGrabberCB,
     0x0579154A,0x2B53,0x4994,0xB0,0xD0,0xE7,0x73,0x14,0x8E,0xFF,0x85);
@@ -644,7 +500,7 @@ static void FreeMediaType(AM_MEDIA_TYPE& mt) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Shared frame (filled by callback, consumed by main thread)
+// Shared frame
 // ─────────────────────────────────────────────────────────────────────────────
 struct SharedFrame {
     CRITICAL_SECTION   cs;
@@ -656,7 +512,7 @@ struct SharedFrame {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ISampleGrabberCB implementation
+// FrameGrabber callback
 // ─────────────────────────────────────────────────────────────────────────────
 class FrameGrabber : public ISampleGrabberCB {
 public:
@@ -694,16 +550,12 @@ class DSCamera {
 public:
     explicit DSCamera(int deviceIndex = 0, int wantW = 640, int wantH = 480) {
         HRESULT hr;
-
-        // ── Filter Graph ─────────────────────────────────────────────────────
         hr = CoCreateInstance(CLSID_FilterGraph, nullptr, CLSCTX_INPROC_SERVER,
                               IID_IGraphBuilder, (void**)&graph_.p);
         if (FAILED(hr)) throw std::runtime_error("FilterGraph CoCreateInstance failed");
-
         hr = graph_->QueryInterface(IID_IMediaControl, (void**)&ctrl_.p);
         if (FAILED(hr)) throw std::runtime_error("IMediaControl QI failed");
 
-        // ── Enumerate capture devices ────────────────────────────────────────
         ComPtr<ICreateDevEnum> devEnum;
         hr = CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER,
                               IID_ICreateDevEnum, (void**)&devEnum.p);
@@ -720,13 +572,11 @@ public:
         }
         if (!moniker) throw std::runtime_error("Camera device index out of range");
 
-        // ── Bind capture filter ──────────────────────────────────────────────
         ComPtr<IBaseFilter> capFilter;
         hr = moniker->BindToObject(nullptr, nullptr, IID_IBaseFilter, (void**)&capFilter.p);
         if (FAILED(hr)) throw std::runtime_error("BindToObject failed");
         graph_->AddFilter(capFilter.get(), L"Capture");
 
-        // ── Optional: set resolution via IAMStreamConfig ─────────────────────
         ComPtr<ICaptureGraphBuilder2> cgb;
         hr = CoCreateInstance(CLSID_CaptureGraphBuilder2, nullptr, CLSCTX_INPROC_SERVER,
                               IID_ICaptureGraphBuilder2, (void**)&cgb.p);
@@ -753,16 +603,13 @@ public:
             }
         }
 
-        // ── Sample Grabber filter ────────────────────────────────────────────
         ComPtr<IBaseFilter> grabFilter;
         hr = CoCreateInstance(CLSID_SampleGrabber, nullptr, CLSCTX_INPROC_SERVER,
                               IID_IBaseFilter, (void**)&grabFilter.p);
         if (FAILED(hr)) throw std::runtime_error("SampleGrabber CoCreateInstance failed");
-
         hr = grabFilter->QueryInterface(IID_ISampleGrabber, (void**)&grabber_.p);
         if (FAILED(hr)) throw std::runtime_error("ISampleGrabber QI failed");
 
-        // Force RGB24
         AM_MEDIA_TYPE mt{};
         mt.majortype  = MEDIATYPE_Video;
         mt.subtype    = MEDIASUBTYPE_RGB24;
@@ -772,24 +619,20 @@ public:
         grabber_->SetBufferSamples(FALSE);
         graph_->AddFilter(grabFilter.get(), L"SampleGrabber");
 
-        // ── Null Renderer ────────────────────────────────────────────────────
         ComPtr<IBaseFilter> nullFilter;
         hr = CoCreateInstance(CLSID_NullRenderer, nullptr, CLSCTX_INPROC_SERVER,
                               IID_IBaseFilter, (void**)&nullFilter.p);
         if (FAILED(hr)) throw std::runtime_error("NullRenderer CoCreateInstance failed");
         graph_->AddFilter(nullFilter.get(), L"NullRenderer");
 
-        // ── Connect: Capture -> SampleGrabber -> NullRenderer ────────────────
         if (!cgb) throw std::runtime_error("CaptureGraphBuilder2 unavailable");
         hr = cgb->RenderStream(&PIN_CATEGORY_CAPTURE, &MEDIATYPE_Video,
                                capFilter.get(), grabFilter.get(), nullFilter.get());
         if (FAILED(hr)) throw std::runtime_error("RenderStream failed");
 
-        // ── Register callback ────────────────────────────────────────────────
         cb_ = new FrameGrabber(shared_);
-        grabber_->SetCallback(cb_, 1); // 1 = BufferCB
+        grabber_->SetCallback(cb_, 1);
 
-        // ── Read actual dimensions ───────────────────────────────────────────
         AM_MEDIA_TYPE connMT{};
         if (SUCCEEDED(grabber_->GetConnectedMediaType(&connMT)) &&
             connMT.formattype == FORMAT_VideoInfo && connMT.pbFormat) {
@@ -798,7 +641,6 @@ public:
             shared_.height = std::abs(vh->bmiHeader.biHeight);
         }
         FreeMediaType(connMT);
-
         ctrl_->Run();
     }
 
@@ -808,7 +650,6 @@ public:
     }
 
     GrayFrame captureGray(int timeoutMs = 3000) {
-        // Clear stale frame flag
         EnterCriticalSection(&shared_.cs);
         shared_.ready = false;
         LeaveCriticalSection(&shared_.cs);
@@ -829,7 +670,6 @@ public:
         int W = shared_.width, H = shared_.height;
         LeaveCriticalSection(&shared_.cs);
 
-        // DirectShow RGB24 is bottom-up, BGR order, stride padded to 4 bytes
         GrayFrame gf;
         gf.width  = W;
         gf.height = H;
@@ -837,7 +677,7 @@ public:
 
         int stride = ((W * 3 + 3) / 4) * 4;
         for (int y = 0; y < H; ++y) {
-            int srcRow = H - 1 - y; // flip
+            int srcRow = H - 1 - y;
             const BYTE* rp = raw.data() + (size_t)(srcRow * stride);
             for (int x = 0; x < W; ++x) {
                 uint8_t b = rp[x*3+0], g = rp[x*3+1], r2 = rp[x*3+2];
@@ -884,7 +724,7 @@ static std::vector<int> runLengths(const std::vector<bool>& bits, bool& startsBl
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// EAN-13 / UPC-A Decoder
+// EAN-13 Decoder
 // ─────────────────────────────────────────────────────────────────────────────
 static const int L_CODE[10][4] = {
     {3,2,1,1},{2,2,2,1},{2,1,2,2},{1,4,1,1},{1,1,3,2},
@@ -964,7 +804,6 @@ static std::string tryDecodeEAN13(const std::vector<int>& runs, bool startsBlack
             if(m){fd=f;break;}
         }
         if(fd<0) continue;
-
         if(pos+4>=runs.size()) continue;
         bool cg=true;
         for(int ci=0;ci<5&&cg;++ci)
@@ -1094,7 +933,7 @@ static std::string tryDecodeCode128(const std::vector<int>& runs, bool startsBla
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Scan a single GrayFrame across ~20 horizontal lines
+// Scan a single GrayFrame
 // ─────────────────────────────────────────────────────────────────────────────
 static std::string scanFrame(const GrayFrame& frame) {
     const int nRows = 20;
@@ -1114,20 +953,8 @@ static std::string scanFrame(const GrayFrame& frame) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Public API
+// Public barcode API
 // ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * readBarcodeFromCamera()
- *
- * Opens the Windows camera (index 0 by default), captures frames and attempts
- * to decode a 1D barcode (EAN-13, UPC-A, or Code-128) from each frame.
- *
- * Returns the decoded barcode string, or empty string if none found within
- * maxFrames frames (~10 seconds at 30 fps).
- *
- * Throws std::runtime_error on camera / COM initialisation failure.
- */
 std::string readBarcodeFromCamera(int deviceIndex  = 0,
                                   int maxFrames    = 300,
                                   int frameDelayMs = 33)
@@ -1138,12 +965,9 @@ std::string readBarcodeFromCamera(int deviceIndex  = 0,
     std::string result;
     {
         DSCamera cam(deviceIndex, 640, 480);
-
-        // Allow camera auto-exposure to settle
         for (int i = 0; i < 5; ++i) {
             try { cam.captureGray(3000); } catch (...) {}
         }
-
         for (int f = 0; f < maxFrames; ++f) {
             GrayFrame frame = cam.captureGray(3000);
             result = scanFrame(frame);
@@ -1158,59 +982,53 @@ std::string readBarcodeFromCamera(int deviceIndex  = 0,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Menu Selection Functions
+// Utils
 // ─────────────────────────────────────────────────────────────────────────────
-
-const WORD MENU_COLOR_NORMAL     = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
-const WORD MENU_COLOR_HIGHLIGHT  = BACKGROUND_RED | BACKGROUND_GREEN | BACKGROUND_BLUE;
-
-int itemsToArrayMaxIndex(int items)
-{
-    return --items;
+std::string padEnd(const std::string& str, int targetLength, char padChar = ' ') {
+    if ((int)str.length() >= targetLength) return str;
+    std::string s = str;
+    s.append(targetLength - str.length(), padChar);
+    return s;
 }
 
-int updateIndexChoice(int indexChoice,
-                      int action,
-                      int indexHighestLimit,
-                      int indexLowestLimit = STARTING_INDEX)
-{
-    if (action == GO_UP)
-    {
-        if (indexChoice == indexLowestLimit)
-        {
-            return indexChoice;
-        } else
-        {
-            return --indexChoice;
-        }
-    }
-    else if (action == GO_DOWN)
-    {
-        if (indexChoice == indexHighestLimit)
-        {
-            return indexChoice;
-        } else
-        {
-            return ++indexChoice;
-        }
+std::string doubleToStringWithTwoDecimals(double value) {
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(2) << value;
+    return ss.str();
+}
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Menu Selection Functions
+// ─────────────────────────────────────────────────────────────────────────────
+const WORD MENU_COLOR_NORMAL    = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
+const WORD MENU_COLOR_HIGHLIGHT = BACKGROUND_RED | BACKGROUND_GREEN | BACKGROUND_BLUE;
+
+int itemsToArrayMaxIndex(int items) { return --items; }
+
+int updateIndexChoice(int indexChoice, int action,
+                      int indexHighestLimit, int indexLowestLimit = STARTING_INDEX)
+{
+    if (action == GO_UP) {
+        if (indexChoice == indexLowestLimit) return indexChoice;
+        return --indexChoice;
+    } else if (action == GO_DOWN) {
+        if (indexChoice == indexHighestLimit) return indexChoice;
+        return ++indexChoice;
     }
+    return indexChoice;
 }
 
 void printOptions(std::vector<std::string> options, int indexChoice)
 {
-    for (int index = STARTING_INDEX; index < options.size(); index++)
-    {
-        if (index == indexChoice)
-        {
-            HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-            SetConsoleTextAttribute(handleSTDOutput, MENU_COLOR_HIGHLIGHT);
+    for (int index = STARTING_INDEX; index < (int)options.size(); index++) {
+        if (index == indexChoice) {
+            HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+            SetConsoleTextAttribute(h, MENU_COLOR_HIGHLIGHT);
             std::cout << options[index] << std::endl;
-            SetConsoleTextAttribute(handleSTDOutput, MENU_COLOR_NORMAL);
+            SetConsoleTextAttribute(h, MENU_COLOR_NORMAL);
             continue;
         }
         std::cout << options[index] << std::endl;
-
     }
 }
 
@@ -1224,47 +1042,43 @@ int selectOptions(std::vector<std::string> options,
     printOptions(options, indexChoice);
     std::cout << footerText;
     int keyInt;
-    do
-    {
+    do {
         keyInt = _getch();
-        if (keyInt == 0xE0 || keyInt == 0)
-        {
-            switch(_getch())
-            {
+        if (keyInt == 0xE0 || keyInt == 0) {
+            switch (_getch()) {
                 case UP_ARROW_KEY_INT:
-                    indexChoice = updateIndexChoice(indexChoice, GO_UP, itemsToArrayMaxIndex(options.size()));
+                    indexChoice = updateIndexChoice(indexChoice, GO_UP,
+                                    itemsToArrayMaxIndex(options.size()));
                     system("cls");
                     std::cout << headerText;
                     printOptions(options, indexChoice);
                     std::cout << footerText;
                     break;
                 case DOWN_ARROW_KEY_INT:
-                    indexChoice = updateIndexChoice(indexChoice, GO_DOWN, itemsToArrayMaxIndex(options.size()));
+                    indexChoice = updateIndexChoice(indexChoice, GO_DOWN,
+                                    itemsToArrayMaxIndex(options.size()));
                     system("cls");
                     std::cout << headerText;
                     printOptions(options, indexChoice);
                     std::cout << footerText;
                     break;
-             }
+            }
         }
     } while (keyInt != ENTER_KEY_PRESSED);
-
     return indexChoice;
 }
 
 void ShowConsoleCursor(bool showFlag) {
-    HANDLE handleSTDOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    CONSOLE_CURSOR_INFO cursorInfo;
-
-    GetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
-    cursorInfo.bVisible = showFlag;
-    SetConsoleCursorInfo(handleSTDOutput, &cursorInfo);
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_CURSOR_INFO ci;
+    GetConsoleCursorInfo(h, &ci);
+    ci.bVisible = showFlag;
+    SetConsoleCursorInfo(h, &ci);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Structs
 // ─────────────────────────────────────────────────────────────────────────────
-
 struct Employee {
     std::string username;
     std::string password;
@@ -1275,234 +1089,447 @@ struct UserInputDetails {
     std::string currentValue;
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// NON-API FUNCTIONS (dito mo lagay custom functions mo pares)
-// ─────────────────────────────────────────────────────────────────────────────
+struct CartItems {
+    std::string itemName;
+    double itemPrice;
+    int itemQuantity;
+    std::string barcode;
+};
 
-int barcodeValueFromCamera()
+// ─────────────────────────────────────────────────────────────────────────────
+// NON-API FUNCTIONS
+// ─────────────────────────────────────────────────────────────────────────────
+std::string barcodeValueFromCamera()
 {
     std::cout << "Barcode reader started.\n"
               << "Point your camera at a 1D barcode (EAN-13, UPC-A, or Code-128)...\n\n";
-
-    std::string barcodeValueString;
     try {
-        barcodeValueString = readBarcodeFromCamera(0);
-        if (barcodeValueString.empty()) {
-            std::cerr << "No barcode detected within timeout.\n";
-            return 1;
-        }
-        std::cout << "Decoded barcode: " << barcodeValueString << "\n";
-
+        std::string val = readBarcodeFromCamera(1);
+        if (val.empty()) std::cerr << "No barcode detected within timeout.\n";
+        return val;
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";
-        return 2;
+        return "";
     }
-    return 0;
 }
 
 const int USERNAME_INDEX = 0;
 const int PASSWORD_INDEX = 1;
-const int LOGIN_INDEX = 2;
+const int LOGIN_INDEX    = 2;
 
-Employee employeeloginInfo (Employee userInput)
+Employee employeeloginInfo(Employee userInput)
 {
-    std::vector<Employee> employeeList;
-    employeeList.push_back({"Wino","pogi2024"});
-    employeeList.push_back({"pajares","palmero"});
-
-    // for (int i = 0; i < employeeList.size(); i++) {
-    //     Employee employeeInitialized = employeeList[i];
-    // }
-
-    for (const Employee employee : employeeList)
-    {
-        if (employee.username == userInput.username
-            &&
-            employee.password == userInput.password)
-        {
-            return employee;
-        }
-    }
-
-    Employee noMatchingEmployee;
-    return noMatchingEmployee;
-
+    std::vector<Employee> employeeList = {{"Wino","pogi2024"},{"pajares","palmero"}};
+    for (const Employee& e : employeeList)
+        if (e.username == userInput.username && e.password == userInput.password)
+            return e;
+    return {};
 }
 
-UserInputDetails editChoice(UserInputDetails inputDetails, int choiceIndex) {
+UserInputDetails editChoice(UserInputDetails inputDetails, int choiceIndex)
+{
     system("cls");
     std::string userInput;
-    std::string choiceCategoryString;
     std::cout << inputDetails.choiceString;
 
     const int BACKSPACE_ASCII = 8;
-    const int ENTER_ASCII = 13;
-
-    char userButtonPressed;
+    const int ENTER_ASCII     = 13;
+    char btn;
 
     if (choiceIndex == PASSWORD_INDEX) {
-        while ((userButtonPressed = _getch()) != ENTER_ASCII) {
-            if (userButtonPressed == BACKSPACE_ASCII) {
-                if (!userInput.empty()) {
-                    userInput.pop_back();
-                    std::cout << "\b \b";
-                }
-            } else {
-                userInput += userButtonPressed;
-                std::cout << '*';
-            }
+        while ((btn = _getch()) != ENTER_ASCII) {
+            if (btn == BACKSPACE_ASCII) {
+                if (!userInput.empty()) { userInput.pop_back(); std::cout << "\b \b"; }
+            } else { userInput += btn; std::cout << '*'; }
         }
-    } else while ((userButtonPressed = _getch()) != ENTER_ASCII) {
-        if (userButtonPressed == BACKSPACE_ASCII) {
-            if (!userInput.empty()) {
-                userInput.pop_back();
-                std::cout << "\b \b";
-            }
-        } else {
-            userInput += userButtonPressed;
-            std::cout << userButtonPressed;
+    } else {
+        while ((btn = _getch()) != ENTER_ASCII) {
+            if (btn == BACKSPACE_ASCII) {
+                if (!userInput.empty()) { userInput.pop_back(); std::cout << "\b \b"; }
+            } else { userInput += btn; std::cout << btn; }
         }
     }
 
-    UserInputDetails returnValue;
+    UserInputDetails ret;
     if (choiceIndex == PASSWORD_INDEX) {
-        std::string userInputHidden;
-        for (int length = userInput.length(); length > 0; length--) {
-            userInputHidden += '*';
+        std::string hidden(userInput.size(), '*');
+        ret.choiceString = inputDetails.choiceString + hidden;
+    } else {
+        ret.choiceString = inputDetails.choiceString + userInput;
+    }
+    ret.currentValue = userInput;
+    return ret;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// getItem — looks up a barcode in stock
+// ─────────────────────────────────────────────────────────────────────────────
+CartItems getItem(int mode)
+{
+    std::vector<CartItems> itemsStock = {
+        {"Chocolate Pretzels", 12.00, 1, "4800016628283"},
+        {"Berry Knots",        12.00, 1, "4800016627279"},
+        {"Fishda",             10.00, 1, "4800194136648"},
+    };
+
+    if (mode == 1) {
+        std::string input;
+        std::cout << "Barcode: ";
+        std::cin >> input;
+        std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+        for (CartItems& item : itemsStock)
+            if (item.barcode == input) return item;
+    } else if (mode == 2) {
+        std::string barcode = barcodeValueFromCamera();
+        for (CartItems& item : itemsStock)
+            if (item.barcode == barcode) return item;
+    }
+    return {};    // empty itemName signals "not found"
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// printReceipt — takes live cart data, cashier name, and transaction datetime.
+// Prompts for cash, builds + previews the receipt, generates PDF, then prints.
+// Returns true if printing completed (so caller can clear the cart).
+// ─────────────────────────────────────────────────────────────────────────────
+bool printReceipt(const std::vector<CartItems>& cart,
+                  const std::string& cashierName,
+                  const std::string& transactionDateTime)
+{
+    if (cart.empty()) {
+        system("cls");
+        std::cout << "Cart is empty — nothing to print.\n";
+        std::cout << "Press any key to continue...";
+        _getch();
+        return false;
+    }
+
+    // Compute grand total so the cashier knows how much to ask for
+    double subtotal = 0.0;
+    for (const auto& ci : cart)
+        subtotal += ci.itemPrice * ci.itemQuantity;
+    double grandTotal = subtotal * 1.08;   // 8% tax
+
+    // Ask for cash amount
+    system("cls");
+    std::cout << rep('=', COL) << "\n";
+    std::cout << "              CHECKOUT\n";
+    std::cout << rep('=', COL) << "\n";
+    std::cout << "  Grand Total (incl. 8% tax): PHP "
+              << doubleToStringWithTwoDecimals(grandTotal) << "\n";
+    std::cout << rep('-', COL) << "\n";
+    std::cout << "  Cash tendered: PHP ";
+    ShowConsoleCursor(true);
+
+    double cash = 0.0;
+    std::cin >> cash;
+    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    ShowConsoleCursor(false);
+
+    if (cash < grandTotal) {
+        std::cout << "\n  Insufficient cash! (need PHP "
+                  << doubleToStringWithTwoDecimals(grandTotal) << ")\n";
+        std::cout << "  Press any key to go back...";
+        _getch();
+        return false;
+    }
+
+    // Convert CartItems -> Item for buildLines
+    std::vector<Item> receiptItems;
+    for (const auto& ci : cart)
+        receiptItems.push_back({ci.itemName, ci.itemQuantity, ci.itemPrice});
+
+    std::vector<ReceiptLine> lines = buildLines(receiptItems, cash,
+                                                cashierName, transactionDateTime);
+
+    // Terminal preview
+    previewReceipt(lines);
+
+    // Generate PDF
+    std::string pdfPath = "receipt.pdf";
+    if (!generatePDF(lines, pdfPath)) {
+        std::cerr << "  Error: could not write " << pdfPath << "\n";
+        std::cout << "  Press any key to continue...";
+        _getch();
+        return false;
+    }
+    std::cout << "  PDF saved: " << pdfPath << "\n";
+
+#ifdef _WIN32
+    std::string choice = selectDestinationWindows();
+    if (choice == "0" || choice.empty()) {
+        std::cout << "\n  Cancelled. PDF saved as: " << pdfPath << "\n";
+        std::cout << "  Press any key to continue...";
+        _getch();
+        return true;   // still clears the cart — print was prepared
+    }
+    if (choice == "3") {
+        std::cout << "\n  PDF saved as: " << pdfPath << "\n";
+        std::cout << "  Press any key to continue...";
+        _getch();
+        return true;
+    }
+    std::cout << "\n  Opening Windows Print dialog...\n";
+    std::cout << "  Select your printer and click Print.\n\n";
+    windowsPrint(pdfPath, 1);
+#else
+    std::string dest = selectDestinationUnix();
+    if (dest.empty()) {
+        std::cout << "\n  Cancelled. PDF saved as: " << pdfPath << "\n";
+        std::cout << "  Press any key to continue...";
+        _getch();
+        return true;
+    }
+    unixPrint(pdfPath, lines, (dest == "PDF") ? "" : dest, 1);
+#endif
+
+    std::cout << "\n  Done! Press any key to start a new transaction...\n";
+    _getch();
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// mainPOS
+// ─────────────────────────────────────────────────────────────────────────────
+void mainPOS(Employee loggedEmployee)
+{
+    system("cls");
+    std::vector<std::string> categories = {"Product", "Price", "Quantity"};
+    std::vector<CartItems>   cart;
+    std::string transactionDateTime;   // set when the FIRST item is added
+
+    const int SPACES_BETWEEN_COLUMNS = 3;
+
+    while (true) {
+        system("cls");
+
+        // ── Recalculate column widths from scratch each frame ──────────────
+        // (ensures widths shrink correctly after a remove/edit)
+        int itemNameMaxLength     = (int)categories[0].length();
+        int itemPriceMaxLength    = (int)categories[1].length();
+        int itemQuantityMaxLength = (int)categories[2].length();
+
+        for (const CartItems& item : cart) {
+            std::string priceStr = doubleToStringWithTwoDecimals(item.itemPrice);
+            std::string qtyStr   = std::to_string(item.itemQuantity);
+
+            if ((int)item.itemName.length() > itemNameMaxLength)
+                itemNameMaxLength = (int)item.itemName.length();
+            if ((int)priceStr.length() > itemPriceMaxLength)
+                itemPriceMaxLength = (int)priceStr.length();
+            if ((int)qtyStr.length() > itemQuantityMaxLength)
+                itemQuantityMaxLength = (int)qtyStr.length();
         }
-        returnValue.choiceString = inputDetails.choiceString + userInputHidden;
-    } else returnValue.choiceString = inputDetails.choiceString + userInput;
-    returnValue.currentValue = userInput;
-    return returnValue;
+
+        // ── Header ────────────────────────────────────────────────────────
+        std::cout << "Cashier: " << loggedEmployee.username << "\n\n";
+        std::cout << "M - Manual Barcode Input\n";
+        std::cout << "S - Scan Barcode\n";
+        std::cout << "R - Remove Item\n";
+        std::cout << "E - Edit Quantity\n";
+        std::cout << "P - Print Receipt & New Transaction\n";
+        std::cout << "L - Log out\n\n";
+
+        // ── Cart table ────────────────────────────────────────────────────
+        std::cout << padEnd(categories[0], itemNameMaxLength     + SPACES_BETWEEN_COLUMNS);
+        std::cout << padEnd(categories[1], itemPriceMaxLength    + SPACES_BETWEEN_COLUMNS);
+        std::cout << padEnd(categories[2], itemQuantityMaxLength + SPACES_BETWEEN_COLUMNS);
+        std::cout << "\n";
+
+        for (const CartItems& item : cart) {
+            std::cout << padEnd(item.itemName,
+                                itemNameMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << padEnd(doubleToStringWithTwoDecimals(item.itemPrice),
+                                itemPriceMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << padEnd(std::to_string(item.itemQuantity),
+                                itemQuantityMaxLength + SPACES_BETWEEN_COLUMNS);
+            std::cout << "\n";
+        }
+
+        if (cart.empty())
+            std::cout << "(cart is empty)\n";
+
+        // ── Key input ─────────────────────────────────────────────────────
+        char select = _getch();
+        switch (select) {
+
+        // ── Manual barcode ────────────────────────────────────────────────
+        case 'm':
+        case 'M': {
+            system("cls");
+            CartItems item = getItem(1);
+            if (item.itemName.empty()) break;
+
+            // Record datetime on first item added to this transaction
+            if (cart.empty())
+                transactionDateTime = getDateTime();
+
+            bool inCart = false;
+            for (CartItems& ci : cart) {
+                if (ci.barcode == item.barcode) {
+                    ci.itemQuantity++;
+                    inCart = true;
+                    break;
+                }
+            }
+            if (!inCart) cart.push_back(item);
+            break;
+        }
+
+        // ── Camera scan ───────────────────────────────────────────────────
+        case 's':
+        case 'S': {
+            system("cls");
+            CartItems item = getItem(2);
+            if (item.itemName.empty()) break;
+
+            if (cart.empty())
+                transactionDateTime = getDateTime();
+
+            bool inCart = false;
+            for (CartItems& ci : cart) {
+                if (ci.barcode == item.barcode) {
+                    ci.itemQuantity++;
+                    inCart = true;
+                    break;
+                }
+            }
+            if (!inCart) cart.push_back(item);
+            break;
+        }
+
+        // ── Remove item ───────────────────────────────────────────────────
+        case 'r':
+        case 'R': {
+            if (cart.empty()) break;
+
+            std::vector<std::string> options;
+            for (const CartItems& ci : cart)
+                options.push_back(ci.itemName +
+                    " (x" + std::to_string(ci.itemQuantity) + ")" +
+                    "  PHP " + doubleToStringWithTwoDecimals(ci.itemPrice));
+            options.push_back("-- Cancel --");
+
+            int sel = selectOptions(options, "REMOVE ITEM\n\n",
+                                    "\nUp/Down - Navigate   Enter - Select\n");
+
+            if (sel < (int)cart.size()) {
+                cart.erase(cart.begin() + sel);
+                // Reset transaction datetime if cart is now empty
+                if (cart.empty()) transactionDateTime = "";
+            }
+            break;
+        }
+
+        // ── Edit quantity ─────────────────────────────────────────────────
+        case 'e':
+        case 'E': {
+            if (cart.empty()) break;
+
+            std::vector<std::string> options;
+            for (const CartItems& ci : cart)
+                options.push_back(ci.itemName +
+                    " (x" + std::to_string(ci.itemQuantity) + ")" +
+                    "  PHP " + doubleToStringWithTwoDecimals(ci.itemPrice));
+            options.push_back("-- Cancel --");
+
+            int sel = selectOptions(options, "EDIT QUANTITY\n\n",
+                                    "\nUp/Down - Navigate   Enter - Select\n");
+
+            if (sel < (int)cart.size()) {
+                system("cls");
+                ShowConsoleCursor(true);
+                std::cout << "Item: " << cart[sel].itemName
+                          << "  (current qty: " << cart[sel].itemQuantity << ")\n";
+                std::cout << "New quantity (0 to remove): ";
+
+                int newQty = 0;
+                std::cin >> newQty;
+                std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                ShowConsoleCursor(false);
+
+                if (newQty <= 0) {
+                    cart.erase(cart.begin() + sel);
+                    if (cart.empty()) transactionDateTime = "";
+                } else {
+                    cart[sel].itemQuantity = newQty;
+                }
+            }
+            break;
+        }
+
+        // ── Print receipt & clear cart ────────────────────────────────────
+        case 'p':
+        case 'P': {
+            bool printed = printReceipt(cart, loggedEmployee.username,
+                                        transactionDateTime);
+            if (printed) {
+                cart.clear();
+                transactionDateTime = "";
+            }
+            break;
+        }
+
+        // ── Log out ───────────────────────────────────────────────────────
+        case 'l':
+        case 'L':
+            return;
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// menus
+// loginMenu
 // ─────────────────────────────────────────────────────────────────────────────
-
-void mainPOS(Employee loggedEmployee) {
-
-}
-
 void loginMenu()
 {
     UserInputDetails currentInput;
     Employee storedInput;
-    std::string headerText =
-            "GROCERY POS\n\n";
-
-    const std::string FOOTER_TEXT_BASE =
-        "\nEnter - Select/Edit \nUp/Down - Navigation\n";
-
-    std::string footerText = FOOTER_TEXT_BASE;
+    const std::string headerText = "GROCERY POS\n\n";
+    const std::string FOOTER_BASE = "\nEnter - Select/Edit\nUp/Down - Navigation\n";
+    std::string footerText = FOOTER_BASE;
 
     const std::vector<std::string> CHOICES_BASE = {
         "Username: ",
         "Password: ",
         "Login     "
     };
-
     std::vector<std::string> choices = CHOICES_BASE;
 
-    while(true) {
+    while (true) {
         ShowConsoleCursor(false);
-        int selectedIndex = selectOptions(choices, headerText, footerText);
-        footerText = FOOTER_TEXT_BASE;
-        if (selectedIndex == USERNAME_INDEX) {
+        int sel = selectOptions(choices, headerText, footerText);
+        footerText = FOOTER_BASE;
+
+        if (sel == USERNAME_INDEX) {
             currentInput.choiceString = CHOICES_BASE[USERNAME_INDEX];
-            currentInput = editChoice(currentInput, selectedIndex);
+            currentInput = editChoice(currentInput, sel);
             choices[USERNAME_INDEX] = currentInput.choiceString;
             storedInput.username = currentInput.currentValue;
-        } else if (selectedIndex == PASSWORD_INDEX) {
+        } else if (sel == PASSWORD_INDEX) {
             currentInput.choiceString = CHOICES_BASE[PASSWORD_INDEX];
-            currentInput = editChoice(currentInput, selectedIndex);
+            currentInput = editChoice(currentInput, sel);
             choices[PASSWORD_INDEX] = currentInput.choiceString;
             storedInput.password = currentInput.currentValue;
-        } else if (selectedIndex == LOGIN_INDEX) {
-            Employee returnedInfo = employeeloginInfo(storedInput);
-            if (returnedInfo.username != "" && returnedInfo.password != "") {
+        } else if (sel == LOGIN_INDEX) {
+            Employee info = employeeloginInfo(storedInput);
+            if (!info.username.empty() && !info.password.empty()) {
                 system("cls");
-                std::cout << "Welcome, " << returnedInfo.username << "!";
-                break;
-            } else footerText += "INVALID INPUT!\n";
+                mainPOS(info);
+                // Reset login fields after returning from POS
+                choices = CHOICES_BASE;
+                storedInput = {};
+            } else {
+                footerText += "INVALID CREDENTIALS!\n";
+            }
         }
     }
-}
-//helera ni parejas
-
-#include <iostream>
-#include <vector>
-
-struct Items {
-    std::string itemName;
-    int itemQuantity;
-    double itemPrice;
-};
-
-void itemInput(std::vector<Items>& ReceiptList, std::string nameInput, int quantityInput, double priceInput) {
-    for (Items& item : ReceiptList) {
-        if (item.itemName == nameInput) {
-            item.itemQuantity += quantityInput;
-            return;
-        }
-    }
-    Items itemsCheckout;
-    itemsCheckout.itemName     = nameInput;
-    itemsCheckout.itemQuantity = quantityInput;
-    itemsCheckout.itemPrice        = priceInput;
-    ReceiptList.push_back(itemsCheckout);
-}
-
-void ReceiptPrintList(std::vector<Items>& ReceiptList) {
-    double total = 0;
-
-    for (Items item : ReceiptList) {
-        double subtotal = item.itemPrice * item.itemQuantity;
-        total += subtotal;
-
-        std::cout << "\n---\n";
-        std::cout << item.itemQuantity << "\t";
-        std::cout << item.itemName     << "\t";
-        std::cout << "$" << item.itemPrice << "\t";
-        std::cout << "Subtotal: $" << subtotal << std::endl;
-        std::cout << "---\n";
-    }
-
-    std::cout << "\nTOTAL: $" << total << std::endl;
-}
-
-void checkingoutItems() {
-    std::vector<Items> receiptList;
-    std::string ITEMS;
-    int QTY;
-    double PRICE;
-
-    do {
-        std::cout << "Enter item (or press Enter to stop): ";
-        std::getline(std::cin, ITEMS);
-
-        if (ITEMS == "") break;
-
-        std::cout << "Enter quantity: ";
-        std::cin  >> QTY;
-        std::cin.ignore();
-
-        std::cout << "Enter price: ";
-        std::cin  >> PRICE;
-        std::cin.ignore();
-
-        itemInput(receiptList, ITEMS, QTY, PRICE);
-
-    } while (ITEMS != "");
-
-    ReceiptPrintList(receiptList);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // main
 // ─────────────────────────────────────────────────────────────────────────────
 int main() {
-    checkingoutItems();
-    printReceipt();
+    loginMenu();
     return 0;
 }
